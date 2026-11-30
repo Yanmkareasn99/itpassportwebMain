@@ -237,6 +237,17 @@ describe('lobby dialogs', () => {
     expect(screen.getByText('Test question')).toBeTruthy();
   });
 
+  it('shows a matchmaking API error after polling returns to the lobby', async () => {
+    await renderLobby();
+    fireEvent.click(screen.getByRole('button', { name: /Find match/ }));
+    await settle();
+    mocks.findMatch.mockRejectedValueOnce({ message: 'Matchmaking connection lost' });
+    await tick(3);
+    await settle();
+    expect(screen.getByRole('alert').textContent).toContain('Matchmaking connection lost');
+    expect(screen.getByRole('button', { name: /Find match/ })).toBeTruthy();
+  });
+
   it('cancels a pending random-player search without a refund', async () => {
     await renderLobby();
     fireEvent.click(screen.getByRole('button', { name: /Find match/ }));

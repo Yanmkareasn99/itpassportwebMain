@@ -205,6 +205,24 @@ export async function createOnlineBattleRoom(wager: number, questionCount: numbe
   return data as BattleRoom;
 }
 
+function readMatchmakingRoom(data: unknown): BattleRoom | null {
+  // PostgREST can return a composite as a row or wrap it in an array.
+  // A null composite can also appear as a row whose columns are all null.
+  const value: unknown = Array.isArray(data) && data.length <= 1 ? data[0] : data;
+  if (value == null) return null;
+  if (typeof value === 'object' && !Array.isArray(value)) {
+    const room = value as Partial<BattleRoom>;
+    if (room.id === null) return null;
+    if (
+      typeof room.id === 'string' && room.id.length > 0
+      && room.status === 'active'
+      && typeof room.creator_id === 'string' && typeof room.opponent_id === 'string'
+      && typeof room.wager_points === 'number' && Array.isArray(room.question_ids)
+    ) return room as BattleRoom;
+  }
+  throw new Error('The matchmaking server returned an invalid battle room.');
+}
+
 export async function findOnlineBattleMatch(
   wager: number,
   questionCount: number,
@@ -219,13 +237,13 @@ export async function findOnlineBattleMatch(
     requested_seconds_per_question: secondsPerQuestion,
   });
   if (error) throw error;
-  return data as BattleRoom | null;
+  return readMatchmakingRoom(data);
 }
 
 export async function cancelOnlineBattleMatchmaking(): Promise<BattleRoom | null> {
   const { data, error } = await supabase.rpc('cancel_battle_matchmaking');
   if (error) throw error;
-  return data as BattleRoom | null;
+  return readMatchmakingRoom(data);
 }
 
 export async function expireStaleBattleRooms() {

@@ -1,9 +1,11 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   abandonActiveBattleRoom,
+  cancelOnlineBattleMatchmaking,
   createOnlineBattleRoom,
   expireAbandonedBattleRooms,
   expireStaleBattleRooms,
+  findOnlineBattleMatch,
   leaveActiveBattleRoom,
   rejoinActiveBattleRoom,
 } from '../../src/lib/points';
@@ -39,6 +41,39 @@ describe('createOnlineBattleRoom', () => {
     mocks.rpc.mockResolvedValueOnce({ data: null, error: new Error('Insufficient points') });
     await expect(createOnlineBattleRoom(100, 5, 30)).rejects.toThrow('Insufficient points');
     expect(mocks.rpc).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe.each([
+  ['find_battle_match', () => findOnlineBattleMatch(50, 5, 30)],
+  ['cancel_battle_matchmaking', cancelOnlineBattleMatchmaking],
+] as const)('%s response', (_rpcName, request) => {
+  const room = {
+    id: 'room-1',
+    status: 'active',
+    creator_id: 'player-1',
+    opponent_id: 'player-2',
+    wager_points: 50,
+    question_ids: ['question-1'],
+  };
+  const emptyRow = { id: null, wager_points: null, question_ids: null };
+
+  it.each([[null], [[]], [[null]], [emptyRow], [[emptyRow]]])(
+    'treats an empty response (%j) as no match',
+    async data => {
+      mocks.rpc.mockResolvedValueOnce({ data, error: null });
+      await expect(request()).resolves.toBeNull();
+    },
+  );
+
+  it.each([[room], [[room]]])('returns an active room from %j', async data => {
+    mocks.rpc.mockResolvedValueOnce({ data, error: null });
+    await expect(request()).resolves.toEqual(room);
+  });
+
+  it('rejects an incomplete room before the UI tries to render it', async () => {
+    mocks.rpc.mockResolvedValueOnce({ data: { id: 'room-1' }, error: null });
+    await expect(request()).rejects.toThrow('invalid battle room');
   });
 });
 
