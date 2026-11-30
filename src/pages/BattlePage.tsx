@@ -28,6 +28,7 @@ import {
 import { fetchBattleRankings, type BattleRankingRow } from '../lib/battleRanking';
 import { loadQuestionsByIds } from '../lib/practice';
 import { notifyPracticeProgressChanged } from '../lib/practiceProgressEvents';
+import { getErrorMessage } from '../lib/errorHandling';
 
 interface BattlePageProps {
   currentPage: Page;
@@ -257,7 +258,6 @@ export default function BattlePage({ currentPage, onNavigate }: BattlePageProps)
 
   const loadRooms = useCallback(async () => {
     if (!isSupabaseEnabled) return;
-    setError('');
     try {
       await expireStaleBattleRooms();
     } catch (expirationError) {
@@ -502,7 +502,7 @@ export default function BattlePage({ currentPage, onNavigate }: BattlePageProps)
         if (!cancelled && room) openMatchedRoom(room);
       } catch (matchError) {
         if (!cancelled) {
-          setError(matchError instanceof Error ? matchError.message : 'Unable to find an opponent. Please try again.');
+          setError(getErrorMessage(matchError, 'Unable to find an opponent. Please try again.'));
           setStage('lobby');
         }
       } finally {
@@ -621,7 +621,7 @@ export default function BattlePage({ currentPage, onNavigate }: BattlePageProps)
       if (room) openMatchedRoom(room);
       else setStage('matchmaking');
     } catch (matchError) {
-      setError(matchError instanceof Error ? matchError.message : 'Unable to find an opponent. Please try again.');
+      setError(getErrorMessage(matchError, 'Unable to find an opponent. Please try again.'));
     } finally {
       quickMatching.current = false;
       setLoading(false);
@@ -640,7 +640,7 @@ export default function BattlePage({ currentPage, onNavigate }: BattlePageProps)
         await loadBalance();
       }
     } catch (cancelError) {
-      setError(cancelError instanceof Error ? cancelError.message : 'Unable to cancel matchmaking.');
+      setError(getErrorMessage(cancelError, 'Unable to cancel matchmaking.'));
     } finally {
       setLoading(false);
     }
