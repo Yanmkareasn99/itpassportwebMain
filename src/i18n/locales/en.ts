@@ -432,6 +432,10 @@ export const en = {
   "header.battleWin": "Battle winnings",
   "header.markAllAsRead": "Mark all as read",
   "header.openNotifications": "Open notifications",
+  "header.enableSystemNotifications": "Enable system notifications",
+  "header.systemNotificationsEnabled": "System notifications are enabled",
+  "header.systemNotificationsBlocked": "System notifications are blocked in browser settings",
+  "header.systemNotificationsUnsupported": "System notifications are not supported on this device",
   "header.read": "Read",
   "header.reviewRecommended": "Review recommended",
   "header.reviewTheQuestionsYouMissedLastTime":

@@ -3,6 +3,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { Bell, ChevronDown, Coins, LogOut, UserRound } from 'lucide-react';
 import { useAuth } from '../contexts/AuthContext';
 import { useLanguage } from '../contexts/LanguageContext';
+import { useNotifications } from '../contexts/NotificationContext';
 import { getCachedPointBalance, getPointBalance, getPointHistory } from '../lib/points';
 import { PRACTICE_PROGRESS_CHANGED_EVENT, PRACTICE_PROGRESS_CHANGED_STORAGE_KEY } from '../lib/practiceProgressEvents';
 import type { Page, PointLedgerEntry } from '../types';
@@ -14,8 +15,6 @@ interface HeaderProps {
   onNavigate: (page: Page) => void;
 }
 
-const DEFAULT_READ_NOTIFICATION_IDS = [3];
-
 function getInitials(name: string) {
   const parts = name.trim().split(/\s+/).filter(Boolean);
 
@@ -25,22 +24,18 @@ function getInitials(name: string) {
   return `${parts[0][0]}${parts[1][0]}`.toUpperCase();
 }
 
-function readSavedNotificationIds(storageKey: string) {
-  try {
-    const savedIds = window.localStorage.getItem(storageKey);
-    return new Set(
-      savedIds
-        ? (JSON.parse(savedIds) as number[])
-        : DEFAULT_READ_NOTIFICATION_IDS,
-    );
-  } catch {
-    return new Set(DEFAULT_READ_NOTIFICATION_IDS);
-  }
-}
-
 export default function Header({ title, subtitle, onNavigate }: HeaderProps) {
   const { profile, signOut } = useAuth();
   const { language } = useLanguage();
+  const {
+    notifications,
+    readNotificationIds,
+    unreadCount,
+    systemPermission,
+    markAsRead,
+    markAllAsRead,
+    requestSystemPermission,
+  } = useNotifications();
   const [isNotificationsOpen, setIsNotificationsOpen] = useState(false);
   const [isProfileMenuOpen, setIsProfileMenuOpen] = useState(false);
   const [isPointsOpen, setIsPointsOpen] = useState(false);
@@ -48,10 +43,6 @@ export default function Header({ title, subtitle, onNavigate }: HeaderProps) {
   const [expandedPointDays, setExpandedPointDays] = useState<Set<string>>(new Set());
   const [pointHistoryLoading, setPointHistoryLoading] = useState(false);
   const [pointHistoryError, setPointHistoryError] = useState('');
-  const notificationStorageKey = `manabi-notifications-read:${profile?.id ?? 'guest'}`;
-  const [readNotificationIds, setReadNotificationIds] = useState<Set<number>>(
-    () => readSavedNotificationIds(notificationStorageKey),
-  );
   const [pointBalance, setPointBalance] = useState<number | null>(() =>
     getCachedPointBalance(profile?.id),
   );
@@ -60,59 +51,10 @@ export default function Header({ title, subtitle, onNavigate }: HeaderProps) {
   const pointsRef = useRef<HTMLDivElement | null>(null);
   const profileMenuRef = useRef<HTMLDivElement | null>(null);
 
-  const notifications = [
-    {
-      id: 1,
-      title: translate(language, "header.todayStudyReminder"),
-      body: translate(language, "header.takeOneMockExamAndReviewWeakAreas"),
-      time: translate(language, "header.5MinAgo"),
-      destination: "mock-exam" as Page,
-    },
-    {
-      id: 2,
-      title: translate(language, "header.materialsAreAvailable"),
-      body: translate(
-        language,
-        "header.studentsCanCheckMaterialsAnytimeMakingInformationSharing",
-      ),
-      time: translate(language, "header.1HourAgo"),
-      destination: "materials" as Page,
-    },
-    {
-      id: 3,
-      title: translate(language, "header.reviewRecommended"),
-      body: translate(language, "header.reviewTheQuestionsYouMissedLastTime"),
-      time: translate(language, "header.yesterday"),
-      destination: "practice-list" as Page,
-    },
-  ];
-
-  const unreadCount = notifications.filter(
-    (item) => !readNotificationIds.has(item.id),
-  ).length;
-
-  useEffect(() => {
-    setReadNotificationIds(readSavedNotificationIds(notificationStorageKey));
-  }, [notificationStorageKey]);
-
-  function saveReadNotificationIds(ids: Set<number>) {
-    setReadNotificationIds(ids);
-    window.localStorage.setItem(
-      notificationStorageKey,
-      JSON.stringify([...ids]),
-    );
-  }
-
   function openNotification(id: number, destination: Page) {
-    const nextIds = new Set(readNotificationIds);
-    nextIds.add(id);
-    saveReadNotificationIds(nextIds);
+    markAsRead(id);
     setIsNotificationsOpen(false);
     onNavigate(destination);
-  }
-
-  function markAllNotificationsAsRead() {
-    saveReadNotificationIds(new Set(notifications.map((item) => item.id)));
   }
 
   useEffect(() => {
@@ -345,7 +287,7 @@ export default function Header({ title, subtitle, onNavigate }: HeaderProps) {
                   {unreadCount > 0 && (
                     <button
                       type="button"
-                      onClick={markAllNotificationsAsRead}
+                      onClick={markAllAsRead}
                       className="text-[11px] font-semibold text-blue-600 hover:text-blue-700 hover:bg-blue-100 bg-blue-50 dark:bg-blue-900/30 dark:text-blue-200 dark:hover:bg-blue-900/50 px-2 py-1 rounded-full transition"
                     >
                       {translate(language, "header.markAllAsRead")}
@@ -401,6 +343,26 @@ export default function Header({ title, subtitle, onNavigate }: HeaderProps) {
                       </button>
                     );
                   })}
+                </div>
+
+                <div className="border-t border-gray-100 px-4 py-3 dark:border-slate-700">
+                  {systemPermission === 'default' ? (
+                    <button
+                      type="button"
+                      onClick={() => void requestSystemPermission()}
+                      className="w-full rounded-xl bg-blue-600 px-3 py-2 text-xs font-semibold text-white transition hover:bg-blue-700"
+                    >
+                      {translate(language, 'header.enableSystemNotifications')}
+                    </button>
+                  ) : (
+                    <p className="text-center text-xs text-gray-500 dark:text-slate-400">
+                      {translate(language, systemPermission === 'granted'
+                        ? 'header.systemNotificationsEnabled'
+                        : systemPermission === 'denied'
+                          ? 'header.systemNotificationsBlocked'
+                          : 'header.systemNotificationsUnsupported')}
+                    </p>
+                  )}
                 </div>
               </div>
             )}

@@ -420,6 +420,10 @@
   "header.battleWin": "Điểm thắng trận",
   "header.markAllAsRead": "Đánh dấu tất cả đã đọc",
   "header.openNotifications": "Mở thông báo",
+  "header.enableSystemNotifications": "Bật thông báo hệ thống",
+  "header.systemNotificationsEnabled": "Thông báo hệ thống đã được bật",
+  "header.systemNotificationsBlocked": "Thông báo hệ thống bị chặn trong cài đặt trình duyệt",
+  "header.systemNotificationsUnsupported": "Thiết bị này không hỗ trợ thông báo hệ thống",
   "header.read": "Đã đọc",
   "header.reviewRecommended": "Nên ôn tập",
   "header.reviewTheQuestionsYouMissedLastTime":

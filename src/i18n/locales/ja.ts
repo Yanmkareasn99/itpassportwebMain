@@ -423,6 +423,10 @@ export const ja = {
   "header.battleWin": "バトル獲得ポイント",
   "header.markAllAsRead": "すべて既読にする",
   "header.openNotifications": "通知を開く",
+  "header.enableSystemNotifications": "システム通知を有効にする",
+  "header.systemNotificationsEnabled": "システム通知は有効です",
+  "header.systemNotificationsBlocked": "ブラウザ設定でシステム通知がブロックされています",
+  "header.systemNotificationsUnsupported": "この端末はシステム通知に対応していません",
   "header.read": "既読",
   "header.reviewRecommended": "復習おすすめ",
   "header.reviewTheQuestionsYouMissedLastTime":
