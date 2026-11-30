@@ -4,6 +4,7 @@ import { lazy, Suspense, useEffect, useState } from 'react';
 import { createPracticeSession, loadPracticeSession, practiceErrorMessage, preloadQuestionCatalog } from './lib/practice';
 import { BrowserRouter, Navigate, Route, Routes, useLocation, useNavigate } from 'react-router-dom';
 import { AuthProvider, useAuth } from './contexts/AuthContext';
+import { NotificationProvider } from './contexts/NotificationContext';
 import { isSupabaseEnabled, supabase } from './lib/supabase';
 import type { BattleRoom, Page, Question } from './types';
 
@@ -256,9 +257,11 @@ export default function App() {
   return (
     <BrowserRouter>
       <AuthProvider>
-        <QuestionCatalogPreloader />
-        <ActiveBattleRedirector />
-        <AppRoutes />
+        <NotificationProvider>
+          <QuestionCatalogPreloader />
+          <ActiveBattleRedirector />
+          <AppRoutes />
+        </NotificationProvider>
       </AuthProvider>
     </BrowserRouter>
   );

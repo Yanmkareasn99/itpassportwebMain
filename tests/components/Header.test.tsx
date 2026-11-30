@@ -23,6 +23,18 @@ vi.mock('../../src/contexts/LanguageContext', () => ({
   useLanguage: () => ({ language: 'en' }),
 }));
 
+vi.mock('../../src/contexts/NotificationContext', () => ({
+  useNotifications: () => ({
+    notifications: [],
+    readNotificationIds: new Set<number>(),
+    unreadCount: 0,
+    systemPermission: 'default',
+    markAsRead: vi.fn(),
+    markAllAsRead: vi.fn(),
+    requestSystemPermission: vi.fn(),
+  }),
+}));
+
 vi.mock('../../src/lib/points', () => ({
   getCachedPointBalance: () => 250,
   getPointBalance: mocks.getPointBalance,
