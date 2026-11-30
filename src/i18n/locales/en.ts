@@ -411,6 +411,8 @@ export const en = {
   "battlePage.roomsWaitingForMatch": "Rooms waiting for match",
   "battlePage.startBattle": "Start battle",
   "battlePage.findMatch": "Find match",
+  "battlePage.matchWager": "Random match wager",
+  "battlePage.equalWagerHelp": "Both players must choose the same wager. Enter 0 to play without a stake.",
   "battlePage.findingMatch": "Finding a match",
   "battlePage.findingRandomPlayer": "Finding a random player...",
   "battlePage.wagerLocksAfterMatch": "{count} points will be locked only after a match is found.",

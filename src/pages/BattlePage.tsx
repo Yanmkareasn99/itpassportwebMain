@@ -37,7 +37,9 @@ interface BattlePageProps {
 
 const DEFAULT_BATTLE_QUESTIONS = 5;
 const DEFAULT_TIME_PER_QUESTION = 30;
-const QUICK_MATCH_WAGER_POINTS = 50;
+const DEFAULT_WAGER_POINTS = 50;
+// The database uses an integer for the winner's payout (twice the stake).
+const MAX_BATTLE_STAKE = 1_073_741_823;
 
 type BattleStage = 'lobby' | 'matchmaking' | 'waiting' | 'battle' | 'left' | 'result';
 
@@ -156,7 +158,8 @@ export default function BattlePage({ currentPage, onNavigate }: BattlePageProps)
   const [timeLeft, setTimeLeft] = useState(DEFAULT_TIME_PER_QUESTION);
   const [questionCount, setQuestionCount] = useState(DEFAULT_BATTLE_QUESTIONS);
   const [secondsPerQuestion, setSecondsPerQuestion] = useState(DEFAULT_TIME_PER_QUESTION);
-  const [wagerPoints, setWagerPoints] = useState(QUICK_MATCH_WAGER_POINTS);
+  const [wagerPoints, setWagerPoints] = useState(DEFAULT_WAGER_POINTS);
+  const [quickMatchWager, setQuickMatchWager] = useState(DEFAULT_WAGER_POINTS);
   const [balance, setBalance] = useState(0);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
@@ -177,6 +180,8 @@ export default function BattlePage({ currentPage, onNavigate }: BattlePageProps)
   const refreshingRoom = useRef(false);
   const creatingRoom = useRef(false);
   const quickMatching = useRef(false);
+  const cancellingMatch = useRef(false);
+  const matchPoll = useRef<Promise<BattleRoom | null> | null>(null);
   const cancellingRoom = useRef(false);
   const advanceTimer = useRef<number | undefined>(undefined);
   const activeRoomId = activeRoom?.id;
@@ -213,7 +218,9 @@ export default function BattlePage({ currentPage, onNavigate }: BattlePageProps)
   const timePct = (timeLeft / roomTimeLimit) * 100;
   const isValidWager = Number.isInteger(wagerPoints) && wagerPoints >= 0 && wagerPoints <= balance;
   const hasInsufficientWagerBalance = Number.isFinite(wagerPoints) && wagerPoints > balance;
-  const hasInsufficientQuickMatchBalance = balance < QUICK_MATCH_WAGER_POINTS;
+  const maxQuickMatchWager = Math.min(balance, MAX_BATTLE_STAKE);
+  const isValidQuickMatchWager = Number.isInteger(quickMatchWager)
+    && quickMatchWager >= 0 && quickMatchWager <= maxQuickMatchWager;
 
   const loadBalance = useCallback(async () => {
     if (!profile) return;
@@ -488,25 +495,21 @@ export default function BattlePage({ currentPage, onNavigate }: BattlePageProps)
   useEffect(() => {
     if (stage !== 'matchmaking' || !profile?.id || !isSupabaseEnabled) return;
     let cancelled = false;
-    let requestInFlight = false;
 
     const checkForMatch = async () => {
-      if (requestInFlight) return;
-      requestInFlight = true;
+      if (matchPoll.current || cancellingMatch.current) return;
+      const request = findOnlineBattleMatch(quickMatchWager, DEFAULT_BATTLE_QUESTIONS, DEFAULT_TIME_PER_QUESTION);
+      matchPoll.current = request;
       try {
-        const room = await findOnlineBattleMatch(
-          QUICK_MATCH_WAGER_POINTS,
-          questionCount,
-          secondsPerQuestion,
-        );
-        if (!cancelled && room) openMatchedRoom(room);
+        const room = await request;
+        if (!cancelled && !cancellingMatch.current && room) openMatchedRoom(room);
       } catch (matchError) {
-        if (!cancelled) {
+        if (!cancelled && !cancellingMatch.current) {
           setError(getErrorMessage(matchError, 'Unable to find an opponent. Please try again.'));
           setStage('lobby');
         }
       } finally {
-        requestInFlight = false;
+        matchPoll.current = null;
       }
     };
 
@@ -515,7 +518,7 @@ export default function BattlePage({ currentPage, onNavigate }: BattlePageProps)
       cancelled = true;
       window.clearInterval(interval);
     };
-  }, [openMatchedRoom, profile?.id, questionCount, secondsPerQuestion, stage]);
+  }, [openMatchedRoom, profile?.id, quickMatchWager, stage]);
 
   const maybeCompleteBattle = useCallback(async (room: BattleRoom, answerRows: BattleAnswerRow[]) => {
     if (!profile || !room.opponent_id) return;
@@ -601,10 +604,7 @@ export default function BattlePage({ currentPage, onNavigate }: BattlePageProps)
 
   async function quickMatch() {
     if (!profile || quickMatching.current || loading) return;
-    if (hasInsufficientQuickMatchBalance) {
-      setError(translate(language, 'ui.insufficientPoints'));
-      return;
-    }
+    if (!isValidQuickMatchWager) return;
     if (!isSupabaseEnabled) {
       setError(translate(language, 'ui.onlineRequired'));
       return;
@@ -614,9 +614,9 @@ export default function BattlePage({ currentPage, onNavigate }: BattlePageProps)
     setError('');
     try {
       const room = await findOnlineBattleMatch(
-        QUICK_MATCH_WAGER_POINTS,
-        questionCount,
-        secondsPerQuestion,
+        quickMatchWager,
+        DEFAULT_BATTLE_QUESTIONS,
+        DEFAULT_TIME_PER_QUESTION,
       );
       if (room) openMatchedRoom(room);
       else setStage('matchmaking');
@@ -629,10 +629,13 @@ export default function BattlePage({ currentPage, onNavigate }: BattlePageProps)
   }
 
   async function cancelMatchmaking() {
-    if (loading) return;
+    if (loading || cancellingMatch.current) return;
+    cancellingMatch.current = true;
     setLoading(true);
     setError('');
     try {
+      // Let a pending poll finish before removing the queue entry.
+      await matchPoll.current?.catch(() => null);
       const matchedRoom = await cancelOnlineBattleMatchmaking();
       if (matchedRoom) openMatchedRoom(matchedRoom);
       else {
@@ -642,6 +645,7 @@ export default function BattlePage({ currentPage, onNavigate }: BattlePageProps)
     } catch (cancelError) {
       setError(getErrorMessage(cancelError, 'Unable to cancel matchmaking.'));
     } finally {
+      cancellingMatch.current = false;
       setLoading(false);
     }
   }
@@ -941,22 +945,38 @@ export default function BattlePage({ currentPage, onNavigate }: BattlePageProps)
             </button>
           </div>
 
+          <div className={`${inner} space-y-2 px-4 py-3`}>
+            <label className={`flex items-center justify-between gap-3 text-sm font-semibold ${strong}`}>
+              {translate(language, 'battlePage.matchWager')}
+              <input
+                type="number"
+                inputMode="numeric"
+                min={0}
+                max={maxQuickMatchWager}
+                step={1}
+                value={Number.isNaN(quickMatchWager) ? '' : quickMatchWager}
+                disabled={loading || !isSupabaseEnabled}
+                onChange={event => setQuickMatchWager(event.target.valueAsNumber)}
+                className="w-28 rounded-lg border border-indigo-200 bg-white px-3 py-2 text-right dark:border-indigo-300/30 dark:bg-slate-900"
+              />
+            </label>
+            <p className={`text-xs ${mute}`}>{translate(language, 'battlePage.equalWagerHelp')}</p>
+            <p className={`text-xs ${mute}`}>{translate(language, 'ui.balance', { count: balance.toLocaleString(locale) })}</p>
+          </div>
+
           <button
             type="button"
             onClick={() => void quickMatch()}
-            disabled={loading || (isSupabaseEnabled && hasInsufficientQuickMatchBalance)}
+            disabled={loading || !isSupabaseEnabled || !isValidQuickMatchWager}
             className={`${noTapHighlight} relative flex w-full items-center justify-center gap-2 rounded-3xl bg-gradient-to-b from-yellow-200 via-amber-300 to-amber-400 py-4 text-xl font-black uppercase tracking-wide text-amber-950 shadow-[0_8px_0_0_rgba(194,120,3,0.55)] transition active:translate-y-1 active:shadow-[0_4px_0_0_rgba(194,120,3,0.55)] focus:outline-none focus-visible:ring-4 focus-visible:ring-white`}
           >
             <Play className="h-6 w-6 fill-amber-950" />
             {loading
               ? (language === 'vi' ? 'Đang tìm đối thủ...' : language === 'ja' ? '対戦相手を検索中...' : 'Finding opponent...')
               : translate(language, 'battlePage.findMatch')}
-            <span className="rounded-full bg-white/60 px-2.5 py-1 text-xs font-black normal-case tracking-normal">
-              (50 {translate(language, 'ui.points')})
-            </span>
           </button>
 
-          {hasInsufficientQuickMatchBalance && !setupOpen && (
+          {quickMatchWager > balance && !setupOpen && (
             <p className="text-center text-xs font-semibold text-rose-600 dark:text-rose-300">{translate(language, 'ui.insufficientPoints')}</p>
           )}
 
@@ -1242,8 +1262,8 @@ export default function BattlePage({ currentPage, onNavigate }: BattlePageProps)
           </div>
           <h2 className={`text-xl font-extrabold ${strong}`}>{translate(language, 'battlePage.findingRandomPlayer')}</h2>
           <div className={`mt-4 flex flex-col gap-1.5 text-sm ${mute}`}>
-            <p>{translate(language, 'battlePage.wagerLocksAfterMatch', { count: QUICK_MATCH_WAGER_POINTS })}</p>
-            <p>{translate(language, 'ui.roomRules', { count: questionCount, seconds: secondsPerQuestion })}</p>
+            <p>{translate(language, 'battlePage.wagerLocksAfterMatch', { count: quickMatchWager.toLocaleString(locale) })}</p>
+            <p>{translate(language, 'ui.roomRules', { count: DEFAULT_BATTLE_QUESTIONS, seconds: DEFAULT_TIME_PER_QUESTION })}</p>
           </div>
           <p className={`mt-5 text-sm ${mute}`}>{translate(language, 'battlePage.matchmakingHelp')}</p>
           {error && <p role="alert" className="mt-4 text-sm font-medium text-rose-500">{translateMessage(language, error)}</p>}
@@ -1407,6 +1427,7 @@ export default function BattlePage({ currentPage, onNavigate }: BattlePageProps)
       void createRoom({
         count: activeRoom.question_ids.length,
         seconds: activeRoom.time_per_question_seconds ?? DEFAULT_TIME_PER_QUESTION,
+        wager: activeRoom.wager_points,
       });
     };
     const seconds = translate(language, 'ui.seconds', { count: roomTimeLimit });
