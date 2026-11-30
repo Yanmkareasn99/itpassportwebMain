@@ -26,7 +26,7 @@ const mocks = vi.hoisted(() => ({
     { ranking_position: 1, user_id: 'alice', name: 'Alice', win_count: 4, correct_answer_count: 100 },
     { ranking_position: 2, user_id: 'me', name: 'Me', win_count: 3, correct_answer_count: 120 },
   ],
-  create: vi.fn(), join: vi.fn(), cancel: vi.fn(), expire: vi.fn(), expireAbandoned: vi.fn(), leave: vi.fn(), rejoin: vi.fn(), abandon: vi.fn(), submit: vi.fn(), complete: vi.fn(), channel: vi.fn(), rpc: vi.fn(),
+  create: vi.fn(), findMatch: vi.fn(), cancelMatch: vi.fn(), join: vi.fn(), cancel: vi.fn(), expire: vi.fn(), expireAbandoned: vi.fn(), leave: vi.fn(), rejoin: vi.fn(), abandon: vi.fn(), submit: vi.fn(), complete: vi.fn(), channel: vi.fn(), rpc: vi.fn(),
 }));
 vi.mock('../../src/contexts/AuthContext', () => {
   const auth = { profile: { id: 'me', name: 'Me' } };
@@ -38,6 +38,8 @@ vi.mock('../../src/components/QuestionMedia', () => ({ QuestionImage: () => null
 vi.mock('../../src/lib/points', () => ({
   getPointBalance: async () => ({ balance: mocks.balance }),
   createOnlineBattleRoom: mocks.create, joinOnlineBattleRoom: mocks.join, cancelOnlineBattleRoom: mocks.cancel,
+  findOnlineBattleMatch: mocks.findMatch,
+  cancelOnlineBattleMatchmaking: mocks.cancelMatch,
   expireStaleBattleRooms: mocks.expire,
   expireAbandonedBattleRooms: mocks.expireAbandoned,
   BATTLE_ROOM_TIMEOUT_MINUTES: 15,
@@ -115,6 +117,7 @@ async function resume() {
 beforeEach(() => {
   vi.useFakeTimers();
   vi.clearAllMocks();
+  mocks.room.id = 'room-1';
   mocks.room.status = 'waiting';
   mocks.balance = 100;
   mocks.room.time_per_question_seconds = 30;
@@ -153,6 +156,8 @@ beforeEach(() => {
     return { ...mocks.room };
   });
   mocks.create.mockImplementation(async (wager: number) => ({ ...mocks.room, wager_points: wager }));
+  mocks.findMatch.mockResolvedValue(null);
+  mocks.cancelMatch.mockResolvedValue(null);
   mocks.join.mockImplementation(async () => {
     mocks.room.opponent_id = 'me';
     mocks.room.status = 'active';
@@ -209,21 +214,51 @@ describe('lobby dialogs', () => {
     expect(within(dialog).getByLabelText('Question count (1-20)')).toBeTruthy();
   });
 
-  it('creates a 50-point room when no players are waiting', async () => {
+  it('queues without locking the wager when no players are waiting', async () => {
     await renderLobby();
-    fireEvent.click(screen.getByRole('button', { name: /Start battle/ }));
+    fireEvent.click(screen.getByRole('button', { name: /Find match/ }));
     await settle();
-    expect(mocks.create).toHaveBeenCalledWith(50, 5, 30);
-    expect(screen.getByText('Wager locked: 50 pts')).toBeTruthy();
-    expect(mocks.join).not.toHaveBeenCalled();
+    expect(mocks.findMatch).toHaveBeenCalledWith(50, 5, 30);
+    expect(screen.getByText('50 points will be locked only after a match is found.')).toBeTruthy();
+    expect(mocks.create).not.toHaveBeenCalled();
   });
 
-  it('joins a randomly matched waiting player when one is available', async () => {
-    mocks.matchRooms = [{ ...mocks.room, id: 'waiting-room', creator_id: 'them', opponent_id: null, status: 'waiting' }];
+  it('starts after the server atomically returns a random match', async () => {
+    mocks.room.id = 'matched-room';
+    mocks.room.creator_id = 'them';
+    mocks.room.opponent_id = 'me';
+    mocks.room.status = 'active';
+    mocks.findMatch.mockResolvedValueOnce({ ...mocks.room });
     await renderLobby();
-    fireEvent.click(screen.getByRole('button', { name: /Start battle/ }));
+    fireEvent.click(screen.getByRole('button', { name: /Find match/ }));
     await settle();
-    expect(mocks.join).toHaveBeenCalledWith('waiting-room');
+    expect(mocks.findMatch).toHaveBeenCalledWith(50, 5, 30);
+    expect(mocks.join).not.toHaveBeenCalled();
+    expect(screen.getByText('Test question')).toBeTruthy();
+  });
+
+  it('cancels a pending random-player search without a refund', async () => {
+    await renderLobby();
+    fireEvent.click(screen.getByRole('button', { name: /Find match/ }));
+    await settle();
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel search' }));
+    await settle();
+    expect(mocks.cancelMatch).toHaveBeenCalledTimes(1);
+    expect(mocks.cancel).not.toHaveBeenCalled();
+    expect(screen.getByText('Battle Rankings')).toBeTruthy();
+  });
+
+  it('starts a match that committed at the same moment search was cancelled', async () => {
+    await renderLobby();
+    fireEvent.click(screen.getByRole('button', { name: /Find match/ }));
+    await settle();
+    mocks.room.creator_id = 'them';
+    mocks.room.opponent_id = 'me';
+    mocks.room.status = 'active';
+    mocks.cancelMatch.mockResolvedValueOnce({ ...mocks.room });
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel search' }));
+    await settle();
+    expect(screen.getByText('Test question')).toBeTruthy();
   });
 
   it('opens the room-code dialog from the Join tile', async () => {

@@ -410,6 +410,12 @@ export const en = {
   "battlePage.room": "Room",
   "battlePage.roomsWaitingForMatch": "Rooms waiting for match",
   "battlePage.startBattle": "Start battle",
+  "battlePage.findMatch": "Find match",
+  "battlePage.findingMatch": "Finding a match",
+  "battlePage.findingRandomPlayer": "Finding a random player...",
+  "battlePage.wagerLocksAfterMatch": "{count} points will be locked only after a match is found.",
+  "battlePage.matchmakingHelp": "Keep this page open. The battle starts automatically when both wagers are secured.",
+  "battlePage.cancelMatchmaking": "Cancel search",
   "battlePage.studyMenu": "Study menu",
   "battlePage.testYourselfBySolvingQuestionsAgainstAnAi":
     "Test yourself by solving questions against an AI rival!",

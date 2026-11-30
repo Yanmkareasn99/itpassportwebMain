@@ -401,6 +401,12 @@ export const ja = {
   "battlePage.room": "ルーム",
   "battlePage.roomsWaitingForMatch": "マッチング待ちのルーム",
   "battlePage.startBattle": "バトル開始",
+  "battlePage.findMatch": "対戦相手を探す",
+  "battlePage.findingMatch": "マッチング中",
+  "battlePage.findingRandomPlayer": "ランダムな対戦相手を探しています…",
+  "battlePage.wagerLocksAfterMatch": "マッチ成立後にのみ{count}ポイントを確保します。",
+  "battlePage.matchmakingHelp": "このページを開いたままにしてください。両者のポイント確保後、自動的にバトルが始まります。",
+  "battlePage.cancelMatchmaking": "検索をキャンセル",
   "battlePage.studyMenu": "学習メニュー",
   "battlePage.testYourselfBySolvingQuestionsAgainstAnAi":
     "AIライバルと問題を解き合って腕試し！",

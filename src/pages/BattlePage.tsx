@@ -13,10 +13,12 @@ import {
   BATTLE_REJOIN_GRACE_SECONDS,
   BATTLE_ROOM_TIMEOUT_MINUTES,
   cancelOnlineBattleRoom,
+  cancelOnlineBattleMatchmaking,
   completeOnlineBattleRoom,
   createOnlineBattleRoom,
   expireAbandonedBattleRooms,
   expireStaleBattleRooms,
+  findOnlineBattleMatch,
   getPointBalance,
   joinOnlineBattleRoom,
   leaveActiveBattleRoom,
@@ -36,7 +38,7 @@ const DEFAULT_BATTLE_QUESTIONS = 5;
 const DEFAULT_TIME_PER_QUESTION = 30;
 const QUICK_MATCH_WAGER_POINTS = 50;
 
-type BattleStage = 'lobby' | 'waiting' | 'battle' | 'left' | 'result';
+type BattleStage = 'lobby' | 'matchmaking' | 'waiting' | 'battle' | 'left' | 'result';
 
 type BattleAnswerRow = {
   user_id: string;
@@ -241,6 +243,17 @@ export default function BattlePage({ currentPage, onNavigate }: BattlePageProps)
       ...Object.fromEntries(((data ?? []) as BattleProfileName[]).map(item => [item.id, item.name])),
     }));
   }, []);
+
+  const openMatchedRoom = useCallback((room: BattleRoom) => {
+    setSystemBattle(false);
+    setActiveRoom(room);
+    setQuestions([]);
+    setAnswers([]);
+    setSetupOpen(null);
+    setStage('waiting');
+    void loadProfileNames([room.creator_id, room.opponent_id]);
+    void loadBalance();
+  }, [loadBalance, loadProfileNames]);
 
   const loadRooms = useCallback(async () => {
     if (!isSupabaseEnabled) return;
@@ -472,6 +485,38 @@ export default function BattlePage({ currentPage, onNavigate }: BattlePageProps)
     return () => window.clearInterval(interval);
   }, [loadRooms, stage]);
 
+  useEffect(() => {
+    if (stage !== 'matchmaking' || !profile?.id || !isSupabaseEnabled) return;
+    let cancelled = false;
+    let requestInFlight = false;
+
+    const checkForMatch = async () => {
+      if (requestInFlight) return;
+      requestInFlight = true;
+      try {
+        const room = await findOnlineBattleMatch(
+          QUICK_MATCH_WAGER_POINTS,
+          questionCount,
+          secondsPerQuestion,
+        );
+        if (!cancelled && room) openMatchedRoom(room);
+      } catch (matchError) {
+        if (!cancelled) {
+          setError(matchError instanceof Error ? matchError.message : 'Unable to find an opponent. Please try again.');
+          setStage('lobby');
+        }
+      } finally {
+        requestInFlight = false;
+      }
+    };
+
+    const interval = window.setInterval(() => { void checkForMatch(); }, 2500);
+    return () => {
+      cancelled = true;
+      window.clearInterval(interval);
+    };
+  }, [openMatchedRoom, profile?.id, questionCount, secondsPerQuestion, stage]);
+
   const maybeCompleteBattle = useCallback(async (room: BattleRoom, answerRows: BattleAnswerRow[]) => {
     if (!profile || !room.opponent_id) return;
     const total = room.question_ids.length;
@@ -568,40 +613,35 @@ export default function BattlePage({ currentPage, onNavigate }: BattlePageProps)
     setLoading(true);
     setError('');
     try {
-      const { data, error: searchError } = await supabase
-        .from('battle_rooms')
-        .select('*')
-        .eq('status', 'waiting')
-        .eq('wager_points', QUICK_MATCH_WAGER_POINTS)
-        .neq('creator_id', profile.id)
-        .limit(50);
-      if (searchError) throw searchError;
-
-      const candidates = (data ?? []) as BattleRoom[];
-      if (candidates.length > 0) {
-        // Pick a random waiting player; the join RPC locks the room so simultaneous
-        // matchmaking requests cannot put multiple players into the same battle.
-        const shuffledCandidates = [...candidates].sort(() => Math.random() - 0.5);
-        for (const room of shuffledCandidates) {
-          try {
-            const joinedRoom = await joinOnlineBattleRoom(room.id);
-            setSystemBattle(false);
-            setActiveRoom(joinedRoom);
-            setSetupOpen(null);
-            setStage('waiting');
-            await loadBalance();
-            return;
-          } catch {
-            // Another player may have claimed this room after the search; try another.
-          }
-        }
-      }
-
-      await createRoom({ count: questionCount, seconds: secondsPerQuestion, wager: QUICK_MATCH_WAGER_POINTS });
+      const room = await findOnlineBattleMatch(
+        QUICK_MATCH_WAGER_POINTS,
+        questionCount,
+        secondsPerQuestion,
+      );
+      if (room) openMatchedRoom(room);
+      else setStage('matchmaking');
     } catch (matchError) {
       setError(matchError instanceof Error ? matchError.message : 'Unable to find an opponent. Please try again.');
     } finally {
       quickMatching.current = false;
+      setLoading(false);
+    }
+  }
+
+  async function cancelMatchmaking() {
+    if (loading) return;
+    setLoading(true);
+    setError('');
+    try {
+      const matchedRoom = await cancelOnlineBattleMatchmaking();
+      if (matchedRoom) openMatchedRoom(matchedRoom);
+      else {
+        setStage('lobby');
+        await loadBalance();
+      }
+    } catch (cancelError) {
+      setError(cancelError instanceof Error ? cancelError.message : 'Unable to cancel matchmaking.');
+    } finally {
       setLoading(false);
     }
   }
@@ -910,7 +950,7 @@ export default function BattlePage({ currentPage, onNavigate }: BattlePageProps)
             <Play className="h-6 w-6 fill-amber-950" />
             {loading
               ? (language === 'vi' ? 'Đang tìm đối thủ...' : language === 'ja' ? '対戦相手を検索中...' : 'Finding opponent...')
-              : translate(language, 'battlePage.startBattle')}
+              : translate(language, 'battlePage.findMatch')}
             <span className="rounded-full bg-white/60 px-2.5 py-1 text-xs font-black normal-case tracking-normal">
               (50 {translate(language, 'ui.points')})
             </span>
@@ -1184,6 +1224,37 @@ export default function BattlePage({ currentPage, onNavigate }: BattlePageProps)
               </div>
             )}
           </section>
+        </div>
+      </Layout>
+    );
+  }
+
+  // ================= MATCHMAKING =================
+  if (stage === 'matchmaking') {
+    return (
+      <Layout currentPage={currentPage} onNavigate={onNavigate} title={translate(language, 'battlePage.findingMatch')} subtitle={translate(language, 'battlePage.battle')}>
+        <div className={`${panel} mx-auto max-w-md p-8 text-center`}>
+          <div className="relative mx-auto mb-6 flex h-20 w-20 items-center justify-center">
+            <span className="absolute inset-0 animate-ping rounded-full bg-violet-400/30 motion-reduce:animate-none" />
+            <span className="relative flex h-20 w-20 items-center justify-center rounded-full bg-gradient-to-br from-violet-500 to-indigo-600">
+              <Users className="h-9 w-9 text-white" />
+            </span>
+          </div>
+          <h2 className={`text-xl font-extrabold ${strong}`}>{translate(language, 'battlePage.findingRandomPlayer')}</h2>
+          <div className={`mt-4 flex flex-col gap-1.5 text-sm ${mute}`}>
+            <p>{translate(language, 'battlePage.wagerLocksAfterMatch', { count: QUICK_MATCH_WAGER_POINTS })}</p>
+            <p>{translate(language, 'ui.roomRules', { count: questionCount, seconds: secondsPerQuestion })}</p>
+          </div>
+          <p className={`mt-5 text-sm ${mute}`}>{translate(language, 'battlePage.matchmakingHelp')}</p>
+          {error && <p role="alert" className="mt-4 text-sm font-medium text-rose-500">{translateMessage(language, error)}</p>}
+          <button
+            type="button"
+            onClick={() => void cancelMatchmaking()}
+            disabled={loading}
+            className={`${secondaryBtn} ${noTapHighlight} mt-7`}
+          >
+            {translate(language, 'battlePage.cancelMatchmaking')}
+          </button>
         </div>
       </Layout>
     );
