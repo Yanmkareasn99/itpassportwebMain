@@ -398,6 +398,12 @@
   "battlePage.room": "Phòng",
   "battlePage.roomsWaitingForMatch": "Phòng đang chờ ghép",
   "battlePage.startBattle": "Bắt đầu",
+  "battlePage.findMatch": "Tìm đối thủ",
+  "battlePage.findingMatch": "Đang tìm trận",
+  "battlePage.findingRandomPlayer": "Đang tìm người chơi ngẫu nhiên...",
+  "battlePage.wagerLocksAfterMatch": "Chỉ giữ {count} điểm sau khi tìm thấy đối thủ.",
+  "battlePage.matchmakingHelp": "Hãy giữ trang này mở. Trận đấu tự động bắt đầu sau khi điểm cược của cả hai được giữ.",
+  "battlePage.cancelMatchmaking": "Hủy tìm kiếm",
   "battlePage.studyMenu": "menu",
   "battlePage.testYourselfBySolvingQuestionsAgainstAnAi":
     "Đấu với AI để kiểm tra kỹ năng của bạn!",

@@ -205,6 +205,29 @@ export async function createOnlineBattleRoom(wager: number, questionCount: numbe
   return data as BattleRoom;
 }
 
+export async function findOnlineBattleMatch(
+  wager: number,
+  questionCount: number,
+  secondsPerQuestion = 30,
+): Promise<BattleRoom | null> {
+  if (!Number.isInteger(wager) || wager < 0) throw new Error('Wager must be a non-negative integer.');
+  if (!Number.isInteger(questionCount) || questionCount < 1 || questionCount > 20) throw new Error('Question count must be between 1 and 20.');
+  if (!Number.isInteger(secondsPerQuestion) || secondsPerQuestion < 5 || secondsPerQuestion > 300) throw new Error('Time per question must be between 5 and 300 seconds.');
+  const { data, error } = await supabase.rpc('find_battle_match', {
+    wager,
+    requested_question_count: questionCount,
+    requested_seconds_per_question: secondsPerQuestion,
+  });
+  if (error) throw error;
+  return data as BattleRoom | null;
+}
+
+export async function cancelOnlineBattleMatchmaking(): Promise<BattleRoom | null> {
+  const { data, error } = await supabase.rpc('cancel_battle_matchmaking');
+  if (error) throw error;
+  return data as BattleRoom | null;
+}
+
 export async function expireStaleBattleRooms() {
   if (!isSupabaseEnabled) return 0;
   const { data, error } = await supabase.rpc('expire_stale_battle_rooms');
