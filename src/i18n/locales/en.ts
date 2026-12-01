@@ -128,6 +128,9 @@ export const en = {
   "ui.balance": "Balance: {count} pts",
   "ui.backLobby": "Back to Lobby",
   "ui.waitingFinish": "Waiting for opponent to finish",
+  "ui.opponentFinished": "Your opponent has finished. Complete your remaining questions.",
+  "ui.youFinishedWaiting": "You have finished! Waiting for your opponent to answer.",
+  "ui.bothFinished": "Both players have finished. The result is being settled.",
   "ui.settleHelp":
     "The result will settle automatically when both players answer all questions.",
   "ui.questionNumber": "Question {count}",
