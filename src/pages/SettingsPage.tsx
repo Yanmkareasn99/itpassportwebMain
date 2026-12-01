@@ -1,5 +1,5 @@
 import { nativeLanguageNames, translate } from '../i18n';
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useRef } from 'react';
 import {
   Calendar,
   Lock,
@@ -16,6 +16,11 @@ import {
   Shuffle,
   Trash2,
   Bug,
+  Camera,
+  IdCard,
+  GraduationCap,
+  Mail,
+  Bell,
 } from 'lucide-react';
 import Layout from '../components/Layout';
 import { supabase } from '../lib/supabase';
@@ -23,6 +28,7 @@ import { useAuth } from '../contexts/AuthContext';
 import { Language, useLanguage } from '../contexts/LanguageContext';
 import { Page } from '../types';
 import { getRandomizeAnswerChoicesPreference, setRandomizeAnswerChoicesPreference } from '../lib/questionRandomization';
+import { useNotifications } from '../contexts/NotificationContext';
 
 const AVATAR_CHOICES = [
   {
@@ -78,6 +84,12 @@ type SettingsView = 'home' | 'profile' | 'language' | 'target' | 'password' | 'd
 export default function SettingsPage({ currentPage, onNavigate, initialView }: SettingsPageProps) {
   const { user, profile, refreshProfile, deleteAccount } = useAuth();
   const { language, setLanguage } = useLanguage();
+  const {
+    systemPermission,
+    systemNotificationsEnabled,
+    setSystemNotificationsEnabled,
+    requestSystemPermission,
+  } = useNotifications();
 
   const [view, setView] = useState<SettingsView>(initialView ?? (currentPage === 'profile' ? 'profile' : 'home'));
   const [openFaq, setOpenFaq] = useState<string | null>(null);
@@ -94,8 +106,11 @@ export default function SettingsPage({ currentPage, onNavigate, initialView }: S
   const [studentId, setStudentId] = useState(profile?.student_id ?? '');
   const [className, setClassName] = useState(profile?.class_name ?? '');
   const [avatarUrl, setAvatarUrl] = useState(profile?.avatar_url ?? '');
+  const [avatarEditorOpen, setAvatarEditorOpen] = useState(false);
   const [profileSaving, setProfileSaving] = useState(false);
   const [profileMsg, setProfileMsg] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
+  const profileSaveTimer = useRef<number | undefined>(undefined);
+  const profileMessageTimer = useRef<number | undefined>(undefined);
 
   const [targetDate, setTargetDate] = useState('');
   const [examName, setExamName] = useState('');
@@ -123,6 +138,55 @@ export default function SettingsPage({ currentPage, onNavigate, initialView }: S
       setAvatarUrl(profile.avatar_url ?? '');
     }
   }, [profile]);
+
+  useEffect(() => {
+    if (!profile || !user) return;
+    const hasChanges = name.trim() !== (profile.name ?? '')
+      || studentId.trim() !== (profile.student_id ?? '')
+      || className.trim() !== (profile.class_name ?? '')
+      || (avatarUrl || null) !== (profile.avatar_url ?? null);
+    if (!hasChanges || !name.trim()) return;
+
+    window.clearTimeout(profileSaveTimer.current);
+    profileSaveTimer.current = window.setTimeout(() => {
+      void (async () => {
+        setProfileSaving(true);
+        setProfileMsg(null);
+        const { error } = await supabase
+          .from('profiles')
+          .update({
+            name: name.trim(),
+            student_id: studentId.trim() || null,
+            class_name: className.trim() || null,
+            avatar_url: avatarUrl || null,
+          })
+          .eq('id', user.id);
+        if (error) {
+          setProfileMsg({ type: 'err', text: translate(language, 'settingsPage.profileSaveFailed', { error: error.message }) });
+        } else {
+          await refreshProfile();
+          setProfileMsg({ type: 'ok', text: translate(language, 'settingsPage.profileSaved') });
+        }
+        setProfileSaving(false);
+      })();
+    }, 650);
+
+    return () => window.clearTimeout(profileSaveTimer.current);
+  }, [avatarUrl, className, language, name, profile, refreshProfile, studentId, user]);
+
+  useEffect(() => {
+    if (!profileMsg) return;
+    window.clearTimeout(profileMessageTimer.current);
+    if (profileMsg.type === 'ok') {
+      profileMessageTimer.current = window.setTimeout(() => setProfileMsg(null), 3500);
+    }
+    return () => window.clearTimeout(profileMessageTimer.current);
+  }, [profileMsg]);
+
+  useEffect(() => () => {
+    window.clearTimeout(profileSaveTimer.current);
+    window.clearTimeout(profileMessageTimer.current);
+  }, []);
 
   useEffect(() => {
     const root = document.documentElement;
@@ -160,28 +224,6 @@ export default function SettingsPage({ currentPage, onNavigate, initialView }: S
   const dateInputClass = darkMode
     ? 'w-full max-w-xs h-10 px-4 rounded-xl border border-slate-700 bg-slate-800 text-slate-100 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-transparent transition appearance-none'
     : 'w-full max-w-xs h-10 px-4 rounded-xl border border-gray-200 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-transparent transition appearance-none';
-
-  async function saveProfile(e: React.FormEvent) {
-    e.preventDefault();
-    setProfileSaving(true);
-    setProfileMsg(null);
-    const { error } = await supabase
-      .from('profiles')
-      .update({
-        name: name.trim(),
-        student_id: studentId.trim() || null,
-        class_name: className.trim() || null,
-        avatar_url: avatarUrl || null,
-      })
-      .eq('id', user!.id);
-    if (error) {
-      setProfileMsg({ type: 'err', text: translate(language, 'settingsPage.profileSaveFailed', { error: error.message }) });
-    } else {
-      await refreshProfile();
-      setProfileMsg({ type: 'ok', text: translate(language, 'settingsPage.profileSaved') });
-    }
-    setProfileSaving(false);
-  }
 
   async function saveTarget(e: React.FormEvent) {
     e.preventDefault();
@@ -358,12 +400,42 @@ export default function SettingsPage({ currentPage, onNavigate, initialView }: S
               <div className="space-y-1">
                 <SettingRow
                   icon={<Languages className="w-5 h-5" />}
-                  iconBg="#ede9fe"
-                  iconColor="#7c3aed"
+                  iconBg="#e0e7ff"
+                  iconColor="#4f46e5"
                   label={translate(language, 'settingsPage.multilingualSupport')}
                   value={nativeLanguageNames[language]}
                   onClick={() => setView('language')}
                 />
+                <button
+                  type="button"
+                  role="switch"
+                  aria-checked={systemNotificationsEnabled}
+                  onClick={() => {
+                    if (systemNotificationsEnabled) setSystemNotificationsEnabled(false);
+                    else if (systemPermission === 'granted') setSystemNotificationsEnabled(true);
+                    else if (systemPermission !== 'denied' && systemPermission !== 'unsupported') void requestSystemPermission();
+                  }}
+                  disabled={!systemNotificationsEnabled && (systemPermission === 'denied' || systemPermission === 'unsupported')}
+                  className={`no-press-animation flex w-full items-center gap-4 rounded-2xl px-3 py-3.5 text-left transition ${darkMode ? 'hover:bg-slate-800 disabled:hover:bg-transparent' : 'hover:bg-gray-50 disabled:hover:bg-transparent'}`}
+                >
+                  <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-full bg-indigo-100 text-indigo-600 shadow-inner shadow-white/60 dark:bg-indigo-950/50 dark:text-indigo-300">
+                    <Bell className="h-5 w-5" />
+                  </div>
+                  <span className={`flex-1 text-[15px] font-semibold ${darkMode ? 'text-slate-100' : 'text-gray-800'}`}>
+                    {translate(language, 'settingsPage.notifications')}
+                  </span>
+                  <span className={`text-sm font-medium ${systemNotificationsEnabled ? 'text-indigo-600 dark:text-indigo-300' : darkMode ? 'text-slate-400' : 'text-gray-400'}`}>
+                    {translate(language, systemNotificationsEnabled ? 'settingsPage.notificationsOn' : 'settingsPage.notificationsOff')}
+                  </span>
+                  <span aria-hidden="true" className={`relative h-7 w-12 shrink-0 rounded-full transition-colors duration-200 ${systemNotificationsEnabled ? 'bg-indigo-500' : 'bg-gray-300 dark:bg-slate-600'}`}>
+                    <span className={`absolute left-1 top-1 h-5 w-5 rounded-full bg-white shadow-sm transition-transform duration-200 ${systemNotificationsEnabled ? 'translate-x-5' : 'translate-x-0'}`} />
+                  </span>
+                </button>
+                {(systemPermission === 'denied' || systemPermission === 'unsupported') && !systemNotificationsEnabled && (
+                  <p className={`ml-[4.25rem] px-3 text-xs ${panelMutedClass}`}>
+                    {translate(language, systemPermission === 'denied' ? 'header.systemNotificationsBlocked' : 'header.systemNotificationsUnsupported')}
+                  </p>
+                )}
                 <button
                   type="button"
                   role="switch"
@@ -450,31 +522,69 @@ export default function SettingsPage({ currentPage, onNavigate, initialView }: S
         {view === 'profile' && (
           <div className={`rounded-[28px] shadow-[0_20px_40px_rgba(15,23,42,0.06)] ring-1 p-7 ${panelClass}`}>
             <DetailHeader title={translate(language, 'settingsPage.profile')} />
-            <form onSubmit={saveProfile} className="space-y-4">
-              <div>
-                <label className={`block text-xs font-semibold mb-1.5 ${panelSubtleClass}`}>
-                  {translate(language, 'settingsPage.avatar')}
-                </label>
-                <p className={`text-xs mb-3 ${panelMutedClass}`}>
-                  {translate(language, 'settingsPage.chooseAvatarPreset')}
-                </p>
-                <div className="flex items-center gap-3 mb-4">
-                  <div className={`flex h-16 w-16 shrink-0 items-center justify-center overflow-hidden rounded-full border ${darkMode ? 'border-slate-700 bg-slate-800' : 'border-gray-200 bg-gray-50'}`}>
+            <div className="space-y-6">
+              <div className="grid gap-7 md:grid-cols-[minmax(220px,0.8fr)_minmax(0,1.7fr)] md:gap-8">
+                <div className={`flex flex-col items-center justify-center border-b pb-6 md:border-b-0 md:border-r md:pb-0 md:pr-8 ${darkMode ? 'border-slate-700' : 'border-indigo-100'}`}>
+                  <div className={`flex h-44 w-44 items-center justify-center overflow-hidden rounded-full border-4 border-indigo-300 bg-indigo-50 shadow-sm sm:h-56 sm:w-56 ${darkMode ? 'bg-slate-800' : ''}`}>
                     {selectedAvatar ? (
                       <img src={selectedAvatar} alt={translate(language, 'settingsPage.avatar')} className="h-full w-full object-cover" />
                     ) : (
-                      <UserRound className={`w-8 h-8 ${darkMode ? 'text-slate-400' : 'text-gray-300'}`} />
+                      <UserRound className={`h-20 w-20 ${darkMode ? 'text-slate-400' : 'text-indigo-300'}`} />
                     )}
                   </div>
-                  <div className="min-w-0">
-                    <p className={`text-sm font-semibold ${panelSubtleClass}`}>
-                      {currentAvatarChoice ? translate(language, currentAvatarChoice.labelKey) : translate(language, 'settingsPage.avatarNone')}
-                    </p>
-                    <p className={`text-xs ${panelMutedClass}`}>
-                      {translate(language, 'settingsPage.avatarHint')}
-                    </p>
-                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setAvatarEditorOpen(open => !open)}
+                    aria-expanded={avatarEditorOpen}
+                    className="mt-4 inline-flex items-center gap-2 rounded-full bg-indigo-100 px-5 py-3 text-sm font-bold text-indigo-700 transition hover:bg-indigo-200 dark:bg-indigo-950/50 dark:text-indigo-300 dark:hover:bg-indigo-900/60"
+                  >
+                    <Camera className="h-5 w-5" />
+                    {translate(language, avatarEditorOpen ? 'settingsPage.closeAvatarEditor' : 'settingsPage.editAvatar')}
+                  </button>
+                  <p className={`mt-2 text-xs ${panelMutedClass}`}>
+                    {currentAvatarChoice ? translate(language, currentAvatarChoice.labelKey) : translate(language, 'settingsPage.avatarNone')}
+                  </p>
                 </div>
+                <div className="space-y-3">
+                  {[
+                    { label: translate(language, 'settingsPage.name'), value: name, onChange: setName, placeholder: translate(language, 'settingsPage.namePlaceholder'), icon: UserRound, required: true },
+                    { label: translate(language, 'settingsPage.studentId'), value: studentId, onChange: setStudentId, placeholder: translate(language, 'settingsPage.studentIdPlaceholder'), icon: IdCard },
+                    { label: translate(language, 'settingsPage.class'), value: className, onChange: setClassName, placeholder: translate(language, 'settingsPage.classPlaceholder'), icon: GraduationCap },
+                  ].map(field => {
+                    const Icon = field.icon;
+                    return (
+                      <label key={field.label} className={`flex items-center gap-3 rounded-2xl border px-4 py-3 ${darkMode ? 'border-slate-700 bg-slate-800/60' : 'border-indigo-100 bg-white'}`}>
+                        <span className="flex h-12 w-12 shrink-0 items-center justify-center rounded-full bg-indigo-50 text-indigo-600 dark:bg-indigo-950/50 dark:text-indigo-300">
+                          <Icon className="h-6 w-6" />
+                        </span>
+                        <span className="min-w-0 flex-1">
+                          <span className={`block text-sm font-medium ${panelMutedClass}`}>{field.label}</span>
+                          <input
+                            type="text"
+                            value={field.value}
+                            onChange={event => field.onChange(event.target.value)}
+                            placeholder={field.placeholder}
+                            required={field.required}
+                            className={`w-full border-0 bg-transparent p-0 text-base font-semibold focus:outline-none focus:ring-0 ${darkMode ? 'text-slate-100 placeholder:text-slate-500' : 'text-indigo-950 placeholder:text-slate-400'}`}
+                          />
+                        </span>
+                      </label>
+                    );
+                  })}
+                  <div className={`flex items-center gap-3 rounded-2xl border px-4 py-3 ${darkMode ? 'border-slate-700 bg-slate-800/60' : 'border-indigo-100 bg-indigo-50/70'}`}>
+                    <span className="flex h-12 w-12 shrink-0 items-center justify-center rounded-full bg-indigo-100 text-indigo-600 dark:bg-indigo-950/50 dark:text-indigo-300">
+                      <Mail className="h-6 w-6" />
+                    </span>
+                    <span className="min-w-0 flex-1">
+                      <span className={`block text-sm font-medium ${panelMutedClass}`}>{translate(language, 'settingsPage.emailAddress')}</span>
+                      <span className={`block truncate text-base font-semibold ${darkMode ? 'text-slate-100' : 'text-indigo-950'}`}>{user?.email ?? ''}</span>
+                    </span>
+                    <Lock className={`h-5 w-5 shrink-0 ${panelMutedClass}`} aria-label={translate(language, 'settingsPage.emailAddress')} />
+                  </div>
+                  </div>
+              </div>
+              {avatarEditorOpen && <div className={`rounded-2xl border p-4 ${darkMode ? 'border-slate-700 bg-slate-800/40' : 'border-indigo-100 bg-indigo-50/40'}`}>
+                <p className={`mb-3 text-sm font-semibold ${panelSubtleClass}`}>{translate(language, 'settingsPage.chooseAvatarPreset')}</p>
                 <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
                   {AVATAR_CHOICES.map(choice => {
                     const active = selectedAvatar === choice.src;
@@ -483,23 +593,13 @@ export default function SettingsPage({ currentPage, onNavigate, initialView }: S
                         key={choice.id}
                         type="button"
                         onClick={() => setAvatarUrl(choice.src)}
-                        className={`rounded-2xl border p-3 text-left transition ${
-                          active
-                            ? 'border-blue-500 bg-blue-50 ring-2 ring-blue-200 dark:border-blue-400 dark:bg-blue-950/40 dark:ring-blue-900/60'
-                            : darkMode
-                              ? 'border-slate-700 bg-slate-800 hover:border-blue-500 hover:bg-slate-700'
-                              : 'border-gray-200 bg-white hover:border-blue-200 hover:bg-blue-50/40'
-                        }`}
+                        className={`rounded-2xl border p-3 text-left transition ${active ? 'border-indigo-500 bg-indigo-50 ring-2 ring-indigo-200 dark:border-indigo-400 dark:bg-indigo-950/40 dark:ring-indigo-900/60' : darkMode ? 'border-slate-700 bg-slate-800 hover:border-indigo-500' : 'border-gray-200 bg-white hover:border-indigo-200'}`}
                       >
-                        <div className="flex items-center justify-center">
-                          <img src={choice.src} alt={translate(language, choice.labelKey)} className="h-16 w-16 rounded-full shadow-sm object-cover" />
-                        </div>
-                        <div className="mt-2 flex items-center justify-between gap-2">
-                          <span className={`text-xs font-semibold ${darkMode ? 'text-slate-100' : 'text-gray-700'}`}>
-                            {translate(language, choice.labelKey)}
-                          </span>
-                          {active && <CheckCircle className="w-4 h-4 text-blue-600 shrink-0" />}
-                        </div>
+                        <img src={choice.src} alt={translate(language, choice.labelKey)} className="mx-auto h-16 w-16 rounded-full object-cover shadow-sm" />
+                        <span className={`mt-2 flex items-center justify-between gap-2 text-xs font-semibold ${darkMode ? 'text-slate-100' : 'text-gray-700'}`}>
+                          {translate(language, choice.labelKey)}
+                          {active && <CheckCircle className="h-4 w-4 shrink-0 text-indigo-600" />}
+                        </span>
                       </button>
                     );
                   })}
@@ -511,60 +611,10 @@ export default function SettingsPage({ currentPage, onNavigate, initialView }: S
                 >
                   {translate(language, 'settingsPage.avatarNone')}
                 </button>
-              </div>
-              <div>
-                <label className={`block text-xs font-semibold mb-1.5 ${panelSubtleClass}`}>
-                  {translate(language, 'settingsPage.name')}
-                </label>
-                <input
-                  type="text"
-                  value={name}
-                  onChange={e => setName(e.target.value)}
-                  placeholder={translate(language, 'settingsPage.namePlaceholder')}
-                  className={inputClass}
-                  required
-                />
-              </div>
-              <div>
-                <label className={`block text-xs font-semibold mb-1.5 ${panelSubtleClass}`}> {translate(language, 'settingsPage.studentId')}</label>
-                <input
-                  type="text"
-                  value={studentId}
-                  onChange={e => setStudentId(e.target.value)}
-                  placeholder={translate(language, 'settingsPage.studentIdPlaceholder')}
-                  className={inputClass}
-                />
-              </div>
-              <div>
-                <label className={`block text-xs font-semibold mb-1.5 ${panelSubtleClass}`}> {translate(language, 'settingsPage.class')}</label>
-                <input
-                  type="text"
-                  value={className}
-                  onChange={e => setClassName(e.target.value)}
-                  placeholder={translate(language, 'settingsPage.classPlaceholder')}
-                  className={inputClass}
-                />
-              </div>
-              <div>
-                <label className={`block text-xs font-semibold mb-1.5 ${panelSubtleClass}`}>
-                  {translate(language, 'settingsPage.emailAddress')}</label>
-                <input
-                  type="email"
-                  value={user?.email ?? ''}
-                  disabled
-                  className={`w-full px-4 py-2.5 rounded-xl border border-gray-100 bg-gray-50 text-sm text-gray-400 cursor-not-allowed ${darkMode ? 'bg-slate-800 border-slate-700 text-slate-400' : ''}`}
-                />
-              </div>
+              </div>}
               <Feedback msg={profileMsg} />
-              <button
-                type="submit"
-                disabled={profileSaving}
-                className="flex items-center gap-2 px-5 py-2.5 bg-blue-600 text-white rounded-xl text-sm font-semibold hover:bg-blue-700 transition disabled:opacity-60"
-              >
-                <Save className="w-4 h-4" />
-                {profileSaving ? translate(language, 'settingsPage.saving') : translate(language, 'settingsPage.saveAction')}
-              </button>
-            </form>
+              {profileSaving && <p className={`text-xs ${panelMutedClass}`}>{translate(language, 'settingsPage.saving')}</p>}
+            </div>
 
             <div className={`mt-8 border-t pt-6 ${darkMode ? 'border-slate-700' : 'border-gray-100'}`}>
               <p className={`mb-2 px-1 text-[17px] font-semibold ${darkMode ? 'text-slate-100' : 'text-gray-800'}`}>
@@ -606,15 +656,15 @@ export default function SettingsPage({ currentPage, onNavigate, initialView }: S
                     onClick={() => setLanguage(option.code)}
                     className={`text-left rounded-xl border px-4 py-3 transition ${
                       active
-                        ? 'border-violet-400 bg-violet-50 text-violet-700 shadow-sm dark:border-violet-500 dark:bg-violet-950/50 dark:text-violet-200'
+                        ? 'border-indigo-400 bg-indigo-50 text-indigo-700 shadow-sm dark:border-indigo-500 dark:bg-indigo-950/50 dark:text-indigo-200'
                         : darkMode
-                          ? 'border-slate-700 bg-slate-800 text-slate-200 hover:border-violet-500 hover:bg-slate-700'
-                          : 'border-gray-200 bg-white text-gray-600 hover:border-violet-200 hover:bg-violet-50/50'
+                          ? 'border-slate-700 bg-slate-800 text-slate-200 hover:border-indigo-500 hover:bg-slate-700'
+                          : 'border-gray-200 bg-white text-gray-600 hover:border-indigo-200 hover:bg-indigo-50/50'
                     }`}
                   >
                     <div className="flex items-center justify-between gap-2">
                       <span className="text-sm font-semibold">{option.label}</span>
-                      {active && <CheckCircle className="w-4 h-4 text-violet-600" />}
+                      {active && <CheckCircle className="w-4 h-4 text-indigo-600" />}
                     </div>
                     <p className={`text-xs mt-1 ${darkMode ? 'text-slate-400' : 'text-gray-400'}`}>{option.helper}</p>
                   </button>
