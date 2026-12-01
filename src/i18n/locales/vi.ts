@@ -126,6 +126,9 @@
   "ui.balance": "Số dư: {count} điểm",
   "ui.backLobby": "Quay lại sảnh",
   "ui.waitingFinish": "Đang chờ đối thủ hoàn thành",
+  "ui.opponentFinished": "Đối thủ đã hoàn thành. Hãy hoàn tất các câu hỏi của bạn.",
+  "ui.youFinishedWaiting": "Bạn đã hoàn thành! Đang chờ đối thủ trả lời.",
+  "ui.bothFinished": "Cả hai đã hoàn thành. Đang xác định kết quả.",
   "ui.settleHelp":
     "Kết quả sẽ tự động được xác định khi cả hai trả lời hết câu hỏi.",
   "ui.questionNumber": "Câu hỏi {count}",

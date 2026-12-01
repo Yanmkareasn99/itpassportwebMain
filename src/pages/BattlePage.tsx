@@ -53,6 +53,7 @@ type BattleAnswerRow = {
 type BattleProfileName = {
   id: string;
   name: string;
+  avatar_url: string | null;
 };
 
 // ---- Shared style tokens (light = white, dark = deep navy) ----
@@ -106,8 +107,8 @@ const CONFETTI = [
   'left-[6%] top-44 rotate-12 bg-sky-300',
 ];
 
-function PlayerCard({ name, score, crown, highlight, framed, stacked, smallCrown }: {
-  name: string; score: number; crown?: boolean; highlight?: boolean; framed?: boolean; stacked?: boolean; smallCrown?: boolean;
+function PlayerCard({ name, score, avatarUrl, crown, highlight, framed, stacked, smallCrown }: {
+  name: string; score: number; avatarUrl?: string | null; crown?: boolean; highlight?: boolean; framed?: boolean; stacked?: boolean; smallCrown?: boolean;
 }) {
   const frame = framed
     ? `relative rounded-2xl p-4 ${highlight ? 'bg-indigo-50 ring-2 ring-violet-400 dark:bg-indigo-500/15' : 'bg-white ring-1 ring-indigo-100 dark:bg-[#0f1530] dark:ring-indigo-400/15'}`
@@ -121,7 +122,11 @@ function PlayerCard({ name, score, crown, highlight, framed, stacked, smallCrown
             className={`absolute left-1/2 -translate-x-1/2 ${smallCrown ? '-top-3.5 h-5 w-5' : '-top-5 h-7 w-7'}`}
           />
         )}
-        <User className="h-8 w-8 text-white" />
+        {avatarUrl ? (
+          <img src={avatarUrl} alt="" className="h-full w-full rounded-full object-cover" />
+        ) : (
+          <User className="h-8 w-8 text-white" />
+        )}
       </span>
       <div className={`min-w-0 ${stacked ? 'text-center' : 'text-left'}`}>
         <p className="truncate text-sm font-bold text-slate-800 dark:text-slate-100">{name}</p>
@@ -164,6 +169,7 @@ export default function BattlePage({ currentPage, onNavigate }: BattlePageProps)
   const [error, setError] = useState('');
   const [waitingForOpponent, setWaitingForOpponent] = useState(false);
   const [profileNames, setProfileNames] = useState<Record<string, string>>({});
+  const [profileAvatars, setProfileAvatars] = useState<Record<string, string | null>>({});
   const [rankings, setRankings] = useState<BattleRankingRow[]>([]);
   const [rankingLoading, setRankingLoading] = useState(isSupabaseEnabled);
   const [rankingError, setRankingError] = useState('');
@@ -205,6 +211,11 @@ export default function BattlePage({ currentPage, onNavigate }: BattlePageProps)
   const activeOpponentId = activeRoom?.opponent_id;
   const opponentId = isCreator ? activeRoom?.opponent_id : activeRoom?.creator_id;
   const opponentName = opponentId ? profileNames[opponentId] ?? translate(language, 'ui.opponent') : translate(language, 'ui.opponent');
+  const opponentAvatarUrl = opponentId ? profileAvatars[opponentId] : null;
+  const myAnswerCount = answers.filter(answer => answer.user_id === profile?.id).length;
+  const opponentAnswerCount = answers.filter(answer => answer.user_id === opponentId).length;
+  const opponentFinished = Boolean(opponentId && activeRoom?.question_ids?.length
+    && opponentAnswerCount >= activeRoom.question_ids.length);
   const playerScore = isCreator ? activeRoom?.creator_score ?? 0 : activeRoom?.opponent_score ?? 0;
   const opponentScore = isCreator ? activeRoom?.opponent_score ?? 0 : activeRoom?.creator_score ?? 0;
   const question = questions[currentIndex];
@@ -236,7 +247,7 @@ export default function BattlePage({ currentPage, onNavigate }: BattlePageProps)
 
     const { data, error: profileError } = await supabase
       .from('profiles')
-      .select('id, name')
+      .select('id, name, avatar_url')
       .in('id', uniqueIds);
 
     if (profileError) {
@@ -247,6 +258,10 @@ export default function BattlePage({ currentPage, onNavigate }: BattlePageProps)
     setProfileNames(current => ({
       ...current,
       ...Object.fromEntries(((data ?? []) as BattleProfileName[]).map(item => [item.id, item.name])),
+    }));
+    setProfileAvatars(current => ({
+      ...current,
+      ...Object.fromEntries(((data ?? []) as BattleProfileName[]).map(item => [item.id, item.avatar_url])),
     }));
   }, []);
 
@@ -1423,9 +1438,9 @@ export default function BattlePage({ currentPage, onNavigate }: BattlePageProps)
             <p className={`relative mt-3 text-sm ${mute}`}>{subtitle}</p>
 
             <div className={`${inner} relative mt-6 grid grid-cols-[1fr_auto_1fr] items-center gap-2 p-4`}>
-              <PlayerCard name={myName} score={playerScore} crown highlight stacked />
+              <PlayerCard name={myName} score={playerScore} avatarUrl={profile?.avatar_url} crown highlight stacked />
               <span className="text-lg font-black text-indigo-400">{translate(language, 'ui.versus')}</span>
-              <PlayerCard name={opponentName} score={opponentScore} stacked />
+              <PlayerCard name={opponentName} score={opponentScore} avatarUrl={opponentAvatarUrl} stacked />
             </div>
 
             <div className={`${inner} relative mt-3 grid grid-cols-3 divide-x divide-indigo-100 py-3 dark:divide-indigo-300/15`}>
@@ -1472,9 +1487,9 @@ export default function BattlePage({ currentPage, onNavigate }: BattlePageProps)
           </div>
 
           <div className={`${inner} grid grid-cols-[1fr_auto_1fr] items-center gap-2 p-4`}>
-            <PlayerCard name={myName} score={playerScore} highlight={draw} stacked />
+            <PlayerCard name={myName} score={playerScore} avatarUrl={profile?.avatar_url} highlight={draw} stacked />
             <span className="text-lg font-black text-indigo-400">{translate(language, 'ui.versus')}</span>
-            <PlayerCard name={opponentName} score={opponentScore} crown={!draw} highlight stacked smallCrown />
+            <PlayerCard name={opponentName} score={opponentScore} avatarUrl={opponentAvatarUrl} crown={!draw} highlight stacked smallCrown />
           </div>
 
           <div className={`${panel} grid grid-cols-3 divide-x divide-indigo-100 py-4 dark:divide-indigo-400/15`}>
@@ -1525,6 +1540,12 @@ export default function BattlePage({ currentPage, onNavigate }: BattlePageProps)
           </div>
         )}
 
+        {!waitingForOpponent && opponentFinished && myAnswerCount < (activeRoom?.question_ids.length ?? 0) && (
+          <div role="status" className="rounded-2xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-center text-sm font-semibold text-emerald-800 dark:border-emerald-400/20 dark:bg-emerald-400/10 dark:text-emerald-200">
+            {translate(language, 'ui.opponentFinished')}
+          </div>
+        )}
+
         <div className="flex justify-end">
           <button
             type="button"
@@ -1565,8 +1586,16 @@ export default function BattlePage({ currentPage, onNavigate }: BattlePageProps)
 
         {waitingForOpponent ? (
           <div className={`${panel} p-10 text-center`}>
-            <RefreshCw className="mx-auto mb-4 h-8 w-8 animate-spin text-violet-500 motion-reduce:animate-none" />
-            <h2 className={`text-xl font-extrabold ${strong}`}>{translate(language, 'ui.waitingFinish')}</h2>
+            {opponentFinished ? (
+              <CheckCircle className="mx-auto mb-4 h-8 w-8 text-emerald-500" />
+            ) : (
+              <RefreshCw className="mx-auto mb-4 h-8 w-8 animate-spin text-violet-500 motion-reduce:animate-none" />
+            )}
+            <h2 className={`text-xl font-extrabold ${strong}`}>
+              {opponentFinished
+                ? translate(language, 'ui.bothFinished')
+                : translate(language, 'ui.youFinishedWaiting')}
+            </h2>
             <p className={`mt-2 text-sm ${mute}`}>{translate(language, 'ui.settleHelp')}</p>
           </div>
         ) : (
