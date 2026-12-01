@@ -159,7 +159,6 @@ export default function BattlePage({ currentPage, onNavigate }: BattlePageProps)
   const [questionCount, setQuestionCount] = useState(DEFAULT_BATTLE_QUESTIONS);
   const [secondsPerQuestion, setSecondsPerQuestion] = useState(DEFAULT_TIME_PER_QUESTION);
   const [wagerPoints, setWagerPoints] = useState(DEFAULT_WAGER_POINTS);
-  const [quickMatchWager, setQuickMatchWager] = useState(DEFAULT_WAGER_POINTS);
   const [balance, setBalance] = useState(0);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
@@ -216,11 +215,10 @@ export default function BattlePage({ currentPage, onNavigate }: BattlePageProps)
   const selectedCorrect = answered && choices.find(choice => choice.id === selectedChoiceId)?.is_correct;
   const roomTimeLimit = activeRoom?.time_per_question_seconds ?? DEFAULT_TIME_PER_QUESTION;
   const timePct = (timeLeft / roomTimeLimit) * 100;
+  const quickMatchWager = DEFAULT_WAGER_POINTS;
   const isValidWager = Number.isInteger(wagerPoints) && wagerPoints >= 0 && wagerPoints <= balance;
   const hasInsufficientWagerBalance = Number.isFinite(wagerPoints) && wagerPoints > balance;
-  const maxQuickMatchWager = Math.min(balance, MAX_BATTLE_STAKE);
-  const isValidQuickMatchWager = Number.isInteger(quickMatchWager)
-    && quickMatchWager >= 0 && quickMatchWager <= maxQuickMatchWager;
+  const isValidQuickMatchWager = balance >= quickMatchWager && quickMatchWager <= MAX_BATTLE_STAKE;
 
   const loadBalance = useCallback(async () => {
     if (!profile) return;
@@ -943,25 +941,6 @@ export default function BattlePage({ currentPage, onNavigate }: BattlePageProps)
                 {lobbyText.joinSub}
               </span>
             </button>
-          </div>
-
-          <div className={`${inner} space-y-2 px-4 py-3`}>
-            <label className={`flex items-center justify-between gap-3 text-sm font-semibold ${strong}`}>
-              {translate(language, 'battlePage.matchWager')}
-              <input
-                type="number"
-                inputMode="numeric"
-                min={0}
-                max={maxQuickMatchWager}
-                step={1}
-                value={Number.isNaN(quickMatchWager) ? '' : quickMatchWager}
-                disabled={loading || !isSupabaseEnabled}
-                onChange={event => setQuickMatchWager(event.target.valueAsNumber)}
-                className="w-28 rounded-lg border border-indigo-200 bg-white px-3 py-2 text-right dark:border-indigo-300/30 dark:bg-slate-900"
-              />
-            </label>
-            <p className={`text-xs ${mute}`}>{translate(language, 'battlePage.equalWagerHelp')}</p>
-            <p className={`text-xs ${mute}`}>{translate(language, 'ui.balance', { count: balance.toLocaleString(locale) })}</p>
           </div>
 
           <button

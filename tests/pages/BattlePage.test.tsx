@@ -216,25 +216,23 @@ describe('lobby dialogs', () => {
 
   it('queues without locking the wager when no players are waiting', async () => {
     await renderLobby();
-    fireEvent.change(screen.getByRole('spinbutton', { name: 'Random match wager' }), { target: { value: '75' } });
     fireEvent.click(screen.getByRole('button', { name: /Find match/ }));
     await settle();
-    expect(mocks.findMatch).toHaveBeenCalledWith(75, 5, 30);
-    expect(screen.getByText('75 points will be locked only after a match is found.')).toBeTruthy();
+    expect(mocks.findMatch).toHaveBeenCalledWith(50, 5, 30);
+    expect(screen.getByText('50 points will be locked only after a match is found.')).toBeTruthy();
     await tick(3);
-    expect(mocks.findMatch).toHaveBeenNthCalledWith(2, 75, 5, 30);
+    expect(mocks.findMatch).toHaveBeenNthCalledWith(2, 50, 5, 30);
     expect(mocks.create).not.toHaveBeenCalled();
   });
 
-  it('allows a zero-point match and blocks stakes above the balance', async () => {
+  it('blocks random match when the balance is below 50 points', async () => {
     mocks.balance = 25;
     await renderLobby();
     const button = screen.getByRole<HTMLButtonElement>('button', { name: /Find match/ });
     expect(button.disabled).toBe(true);
-    fireEvent.change(screen.getByRole('spinbutton', { name: 'Random match wager' }), { target: { value: '0' } });
     fireEvent.click(button);
     await settle();
-    expect(mocks.findMatch).toHaveBeenCalledWith(0, 5, 30);
+    expect(mocks.findMatch).not.toHaveBeenCalled();
   });
 
   it('starts after the server atomically returns a random match', async () => {
