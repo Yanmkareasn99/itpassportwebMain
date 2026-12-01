@@ -26,7 +26,7 @@ import {
   submitOnlineBattleAnswer,
 } from '../lib/points';
 import { fetchBattleRankings, type BattleRankingRow } from '../lib/battleRanking';
-import { loadQuestionsByIds } from '../lib/practice';
+import { loadQuestionCatalog, loadQuestionsByIds } from '../lib/practice';
 import { notifyPracticeProgressChanged } from '../lib/practiceProgressEvents';
 import { getErrorMessage } from '../lib/errorHandling';
 
@@ -38,6 +38,7 @@ interface BattlePageProps {
 const DEFAULT_BATTLE_QUESTIONS = 5;
 const DEFAULT_TIME_PER_QUESTION = 30;
 const DEFAULT_WAGER_POINTS = 50;
+const QUICK_MATCH_WAIT_MS = 10_000;
 // The database uses an integer for the winner's payout (twice the stake).
 const MAX_BATTLE_STAKE = 1_073_741_823;
 
@@ -187,6 +188,9 @@ export default function BattlePage({ currentPage, onNavigate }: BattlePageProps)
   const quickMatching = useRef(false);
   const cancellingMatch = useRef(false);
   const matchPoll = useRef<Promise<BattleRoom | null> | null>(null);
+  const startSystemBattleRef = useRef<(count: number, seconds: number, wager: number) => Promise<void>>(async () => {});
+  const matchmakingStartedAt = useRef<number | null>(null);
+  const startingSystemBattle = useRef(false);
   const cancellingRoom = useRef(false);
   const advanceTimer = useRef<number | undefined>(undefined);
   const activeRoomId = activeRoom?.id;
@@ -210,7 +214,9 @@ export default function BattlePage({ currentPage, onNavigate }: BattlePageProps)
   const activeCreatorId = activeRoom?.creator_id;
   const activeOpponentId = activeRoom?.opponent_id;
   const opponentId = isCreator ? activeRoom?.opponent_id : activeRoom?.creator_id;
-  const opponentName = opponentId ? profileNames[opponentId] ?? translate(language, 'ui.opponent') : translate(language, 'ui.opponent');
+  const opponentName = systemBattle
+    ? language === 'vi' ? 'Máy' : language === 'ja' ? 'コンピューター' : 'Computer'
+    : opponentId ? profileNames[opponentId] ?? translate(language, 'ui.opponent') : translate(language, 'ui.opponent');
   const opponentAvatarUrl = opponentId ? profileAvatars[opponentId] : null;
   const myAnswerCount = answers.filter(answer => answer.user_id === profile?.id).length;
   const opponentAnswerCount = answers.filter(answer => answer.user_id === opponentId).length;
@@ -266,6 +272,7 @@ export default function BattlePage({ currentPage, onNavigate }: BattlePageProps)
   }, []);
 
   const openMatchedRoom = useCallback((room: BattleRoom) => {
+    matchmakingStartedAt.current = null;
     setSystemBattle(false);
     setActiveRoom(room);
     setQuestions([]);
@@ -510,7 +517,7 @@ export default function BattlePage({ currentPage, onNavigate }: BattlePageProps)
     let cancelled = false;
 
     const checkForMatch = async () => {
-      if (matchPoll.current || cancellingMatch.current) return;
+      if (matchPoll.current || cancellingMatch.current || startingSystemBattle.current) return;
       const request = findOnlineBattleMatch(quickMatchWager, DEFAULT_BATTLE_QUESTIONS, DEFAULT_TIME_PER_QUESTION);
       matchPoll.current = request;
       try {
@@ -526,7 +533,35 @@ export default function BattlePage({ currentPage, onNavigate }: BattlePageProps)
       }
     };
 
-    const interval = window.setInterval(() => { void checkForMatch(); }, 2500);
+    const interval = window.setInterval(() => {
+      if (matchmakingStartedAt.current !== null
+        && Date.now() - matchmakingStartedAt.current >= QUICK_MATCH_WAIT_MS
+        && !matchPoll.current && !startingSystemBattle.current && !cancellingMatch.current) {
+        startingSystemBattle.current = true;
+        void (async () => {
+          try {
+            const matchedRoom = await cancelOnlineBattleMatchmaking();
+            if (cancelled || cancellingMatch.current) {
+              if (matchedRoom) openMatchedRoom(matchedRoom);
+              return;
+            }
+            if (matchedRoom) {
+              openMatchedRoom(matchedRoom);
+              return;
+            }
+            await startSystemBattleRef.current(DEFAULT_BATTLE_QUESTIONS, DEFAULT_TIME_PER_QUESTION, quickMatchWager);
+          } catch (fallbackError) {
+            if (!cancelled) {
+              setError(getErrorMessage(fallbackError, 'Unable to start a battle. Please try again.'));
+              setStage('lobby');
+            }
+          } finally {
+            startingSystemBattle.current = false;
+          }
+        })();
+      }
+      void checkForMatch();
+    }, 500);
     return () => {
       cancelled = true;
       window.clearInterval(interval);
@@ -632,7 +667,10 @@ export default function BattlePage({ currentPage, onNavigate }: BattlePageProps)
         DEFAULT_TIME_PER_QUESTION,
       );
       if (room) openMatchedRoom(room);
-      else setStage('matchmaking');
+      else {
+        matchmakingStartedAt.current = Date.now();
+        setStage('matchmaking');
+      }
     } catch (matchError) {
       setError(getErrorMessage(matchError, 'Unable to find an opponent. Please try again.'));
     } finally {
@@ -641,9 +679,56 @@ export default function BattlePage({ currentPage, onNavigate }: BattlePageProps)
     }
   }
 
+  async function startSystemBattle(count: number, seconds: number, wager: number) {
+    if (!profile) return;
+    setLoading(true);
+    setError('');
+    try {
+      const catalog = await loadQuestionCatalog();
+      const shuffled = [...catalog].sort(() => Math.random() - 0.5);
+      const selectedQuestions = shuffled.slice(0, count);
+      if (selectedQuestions.length < count) throw new Error('Not enough questions are available for this battle.');
+      const ids = selectedQuestions.map(item => item.id);
+      const room: BattleRoom = {
+        id: `system-${Date.now()}`,
+        creator_id: profile.id,
+        opponent_id: 'system-opponent',
+        subject_id: null,
+        status: 'active',
+        creator_score: 0,
+        opponent_score: 0,
+        wager_points: wager,
+        question_ids: ids,
+        time_per_question_seconds: seconds,
+        winner_id: null,
+        created_at: new Date().toISOString(),
+        started_at: new Date().toISOString(),
+        completed_at: null,
+      };
+      setSystemBattle(true);
+      setActiveRoom(room);
+      setQuestions(selectedQuestions);
+      setAnswers([]);
+      setCurrentIndex(0);
+      setSelectedChoiceId(null);
+      setAnswered(false);
+      setWaitingForOpponent(false);
+      setTimeLeft(seconds);
+      setStage('battle');
+    } catch (startError) {
+      setError(getErrorMessage(startError, 'Unable to start a battle against the system.'));
+      setStage('lobby');
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  startSystemBattleRef.current = startSystemBattle;
+
   async function cancelMatchmaking() {
     if (loading || cancellingMatch.current) return;
     cancellingMatch.current = true;
+    matchmakingStartedAt.current = null;
     setLoading(true);
     setError('');
     try {

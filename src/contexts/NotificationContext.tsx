@@ -27,9 +27,11 @@ interface NotificationContextValue {
   readNotificationIds: Set<number>;
   unreadCount: number;
   systemPermission: SystemNotificationPermission;
+  systemNotificationsEnabled: boolean;
   markAsRead: (id: number) => void;
   markAllAsRead: () => void;
   requestSystemPermission: () => Promise<SystemNotificationPermission>;
+  setSystemNotificationsEnabled: (enabled: boolean) => void;
 }
 
 const DEFAULT_READ_NOTIFICATION_IDS = [3];
@@ -88,12 +90,18 @@ export function NotificationProvider({ children }: { children: ReactNode }) {
   const userKey = profile?.id ?? 'guest';
   const readStorageKey = `manabi-notifications-read:${userKey}`;
   const shownStorageKey = `manabi-system-notifications-shown:${userKey}`;
+  const enabledStorageKey = `manabi-system-notifications-enabled:${userKey}`;
   const [readNotificationIds, setReadNotificationIds] = useState<Set<number>>(
     () => readSavedIds(readStorageKey, DEFAULT_READ_NOTIFICATION_IDS),
   );
   const [systemPermission, setSystemPermission] = useState<SystemNotificationPermission>(
     currentSystemPermission,
   );
+  const [systemNotificationsEnabled, setSystemNotificationsEnabledState] = useState(() => {
+    if (typeof window === 'undefined') return false;
+    return window.localStorage.getItem(enabledStorageKey) !== 'false'
+      && currentSystemPermission() === 'granted';
+  });
 
   const notifications = useMemo<AppNotification[]>(() => [
     {
@@ -123,6 +131,13 @@ export function NotificationProvider({ children }: { children: ReactNode }) {
     setReadNotificationIds(readSavedIds(readStorageKey, DEFAULT_READ_NOTIFICATION_IDS));
   }, [readStorageKey]);
 
+  useEffect(() => {
+    const savedPreference = window.localStorage.getItem(enabledStorageKey);
+    setSystemNotificationsEnabledState(savedPreference === null
+      ? currentSystemPermission() === 'granted'
+      : savedPreference === 'true');
+  }, [enabledStorageKey]);
+
   const saveReadIds = useCallback((ids: Set<number>) => {
     setReadNotificationIds(ids);
     window.localStorage.setItem(readStorageKey, JSON.stringify([...ids]));
@@ -142,7 +157,7 @@ export function NotificationProvider({ children }: { children: ReactNode }) {
   }, [notifications, saveReadIds]);
 
   const publishUnreadNotifications = useCallback(async () => {
-    if (!profile?.id || currentSystemPermission() !== 'granted') return;
+    if (!profile?.id || !systemNotificationsEnabled || currentSystemPermission() !== 'granted') return;
 
     const shownIds = readSavedIds(shownStorageKey);
     const pending = notifications.filter(
@@ -158,11 +173,16 @@ export function NotificationProvider({ children }: { children: ReactNode }) {
       }
     }
     window.localStorage.setItem(shownStorageKey, JSON.stringify([...shownIds]));
-  }, [notifications, profile?.id, readNotificationIds, shownStorageKey]);
+  }, [notifications, profile?.id, readNotificationIds, shownStorageKey, systemNotificationsEnabled]);
 
   useEffect(() => {
-    if (systemPermission === 'granted') void publishUnreadNotifications();
-  }, [publishUnreadNotifications, systemPermission]);
+    if (systemPermission === 'granted' && systemNotificationsEnabled) void publishUnreadNotifications();
+  }, [publishUnreadNotifications, systemNotificationsEnabled, systemPermission]);
+
+  const setSystemNotificationsEnabled = useCallback((enabled: boolean) => {
+    setSystemNotificationsEnabledState(enabled);
+    window.localStorage.setItem(enabledStorageKey, String(enabled));
+  }, [enabledStorageKey]);
 
   const requestSystemPermission = useCallback(async () => {
     if (!('Notification' in window)) {
@@ -172,17 +192,20 @@ export function NotificationProvider({ children }: { children: ReactNode }) {
 
     const permission = await Notification.requestPermission();
     setSystemPermission(permission);
+    if (permission === 'granted') setSystemNotificationsEnabled(true);
     return permission;
-  }, []);
+  }, [setSystemNotificationsEnabled]);
 
   const value = useMemo<NotificationContextValue>(() => ({
     notifications,
     readNotificationIds,
     unreadCount: notifications.filter(item => !readNotificationIds.has(item.id)).length,
     systemPermission,
+    systemNotificationsEnabled,
     markAsRead,
     markAllAsRead,
     requestSystemPermission,
+    setSystemNotificationsEnabled,
   }), [
     markAllAsRead,
     markAsRead,
@@ -190,6 +213,8 @@ export function NotificationProvider({ children }: { children: ReactNode }) {
     readNotificationIds,
     requestSystemPermission,
     systemPermission,
+    systemNotificationsEnabled,
+    setSystemNotificationsEnabled,
   ]);
 
   return (

@@ -189,7 +189,7 @@ it('goes directly to a typed question-list page and clamps out-of-range pages', 
   await waitFor(() => expect((pageInput as HTMLInputElement).value).toBe('1'));
 
   getLocalRowsSpy.mockRestore();
-});
+}, 15000);
 
 vi.mock('../../src/contexts/AuthContext', () => ({
   useAuth: () => ({

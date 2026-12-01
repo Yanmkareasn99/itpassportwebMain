@@ -10,6 +10,8 @@ const mocks = vi.hoisted(() => ({
   deleteAccount: vi.fn(),
   setLanguage: vi.fn(),
   setRandomize: vi.fn(),
+  setSystemNotificationsEnabled: vi.fn(),
+  requestSystemPermission: vi.fn(),
   randomize: false,
   user: { id: 'user-1', email: 'student@example.com' } as { id: string; email: string } | null,
   profile: {
@@ -36,6 +38,15 @@ vi.mock('../../src/contexts/AuthContext', () => ({
 
 vi.mock('../../src/contexts/LanguageContext', () => ({
   useLanguage: () => ({ language: 'en', setLanguage: mocks.setLanguage }),
+}));
+
+vi.mock('../../src/contexts/NotificationContext', () => ({
+  useNotifications: () => ({
+    systemPermission: 'default',
+    systemNotificationsEnabled: false,
+    setSystemNotificationsEnabled: mocks.setSystemNotificationsEnabled,
+    requestSystemPermission: mocks.requestSystemPermission,
+  }),
 }));
 
 vi.mock('../../src/lib/questionRandomization', () => ({
@@ -98,13 +109,11 @@ describe('SettingsPage', () => {
 
   it('updates theme, randomization and language preferences', async () => {
     render(<SettingsPage currentPage="settings" onNavigate={vi.fn()} />);
-    const switches = screen.getAllByRole('switch');
-
-    fireEvent.click(switches[0]);
+    fireEvent.click(screen.getByRole('switch', { name: /Dark mode/i }));
     expect(document.documentElement.classList.contains('dark')).toBe(true);
     expect(localStorage.getItem('manabi-theme')).toBe('dark');
 
-    fireEvent.click(switches[1]);
+    fireEvent.click(screen.getByRole('switch', { name: /Randomize answer choices/i }));
     expect(mocks.setRandomize).toHaveBeenLastCalledWith(true);
 
     fireEvent.click(screen.getByRole('button', { name: /Language/ }));
@@ -155,8 +164,8 @@ describe('SettingsPage', () => {
     fireEvent.change(screen.getByPlaceholderText('Taro Yamada'), { target: { value: ' Updated Student ' } });
     fireEvent.change(screen.getByPlaceholderText('e.g. 2024001'), { target: { value: '' } });
     fireEvent.change(screen.getByPlaceholderText('e.g. IT Year 2, Class A'), { target: { value: ' Class B ' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Change photo' }));
     fireEvent.click(screen.getByRole('button', { name: /avatar 2/i }));
-    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
 
     expect(await screen.findByText('Profile saved')).toBeTruthy();
     const update = queries.find(item => item.table === 'profiles')?.query.update;
@@ -172,7 +181,7 @@ describe('SettingsPage', () => {
   it('shows profile update failures', async () => {
     tableResults.profiles = { data: null, error: { message: 'permission denied' } };
     render(<SettingsPage currentPage="profile" onNavigate={vi.fn()} />);
-    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    fireEvent.change(screen.getByPlaceholderText('e.g. 2024001'), { target: { value: 'S-2' } });
     expect(await screen.findByText('Failed to save: permission denied')).toBeTruthy();
     expect(mocks.refreshProfile).not.toHaveBeenCalled();
   });

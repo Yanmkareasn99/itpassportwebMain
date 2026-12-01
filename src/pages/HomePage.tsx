@@ -449,9 +449,9 @@ export default function HomePage({ currentPage, onNavigate, onSetExamDate }: Hom
 
         <div className="grid gap-5 xl:grid-cols-[minmax(0,1fr)_360px]">
           {/* ===== MAIN ===== */}
-          <div className="space-y-5 min-w-0">
+          <div className="contents xl:order-1 xl:block xl:space-y-5">
             {/* Hero banner */}
-            <div className="relative overflow-hidden rounded-3xl border border-indigo-100 bg-gradient-to-r from-[#E4E6FF] to-[#EFEDFF] p-5 sm:p-6 dark:border-[rgba(255,255,255,0.10)] dark:from-[rgba(126,162,248,0.16)] dark:to-[rgba(170,166,248,0.10)]">
+            <div className="order-1 relative overflow-hidden rounded-3xl border border-indigo-100 bg-gradient-to-r from-[#E4E6FF] to-[#EFEDFF] p-5 sm:p-6 dark:border-[rgba(255,255,255,0.10)] dark:from-[rgba(126,162,248,0.16)] dark:to-[rgba(170,166,248,0.10)] xl:order-none">
               <span
                 aria-hidden="true"
                 className="pointer-events-none absolute -right-10 top-0 h-full w-1/3 rounded-l-full bg-white/40 dark:bg-white/5"
@@ -475,7 +475,7 @@ export default function HomePage({ currentPage, onNavigate, onSetExamDate }: Hom
             </div>
 
             {/* Feature cards */}
-            <div className="grid grid-cols-2 gap-4 lg:grid-cols-4">
+            <div className="order-3 grid grid-cols-2 gap-4 lg:grid-cols-4 xl:order-none">
               {features.map(({ page, icon: Icon, title, description, cardClass, shapeClass }) => (
                 <button
                   type="button"
@@ -507,28 +507,34 @@ export default function HomePage({ currentPage, onNavigate, onSetExamDate }: Hom
             </div>
 
             {/* Recent activity chart */}
-            <RecentActivityChart
-              answers={[...practiceSessions.flatMap(session => session.answer_activity), ...examActivity, ...battleActivity]}
-              language={language}
-              onStart={() => onNavigate('practice-list')}
-            />
+            <div className="order-4 xl:order-none">
+              <RecentActivityChart
+                answers={[...practiceSessions.flatMap(session => session.answer_activity), ...examActivity, ...battleActivity]}
+                language={language}
+                onStart={() => onNavigate('practice-list')}
+              />
+            </div>
           </div>
 
           {/* ===== SIDEBAR ===== */}
-          <div className="space-y-5">
-            <CalendarWidget
-              daysLeft={daysLeft}
-              language={language}
-              sessions={practiceSessions}
-              examTargetDate={examTargetDate}
-              onSetExamDate={onSetExamDate ?? (() => onNavigate('settings'))}
-            />
-            {progressError && (
-              <p role="alert" className="text-sm text-red-600">
-                {translateMessage(language, progressError)}
-              </p>
-            )}
-            <StatsCard sessions={practiceSessions} examSessions={examSessions} language={language} />
+          <div className="contents xl:order-2 xl:block xl:space-y-5">
+            <div className="order-2 xl:order-none">
+              <CalendarWidget
+                daysLeft={daysLeft}
+                language={language}
+                sessions={practiceSessions}
+                examTargetDate={examTargetDate}
+                onSetExamDate={onSetExamDate ?? (() => onNavigate('settings'))}
+              />
+            </div>
+            <div className="order-5 space-y-5 xl:order-none">
+              {progressError && (
+                <p role="alert" className="text-sm text-red-600">
+                  {translateMessage(language, progressError)}
+                </p>
+              )}
+              <StatsCard sessions={practiceSessions} examSessions={examSessions} language={language} />
+            </div>
           </div>
         </div>
       </div>
