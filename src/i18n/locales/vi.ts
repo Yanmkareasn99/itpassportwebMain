@@ -398,7 +398,7 @@
   "battlePage.room": "Phòng",
   "battlePage.roomsWaitingForMatch": "Phòng đang chờ ghép",
   "battlePage.startBattle": "Bắt đầu",
-  "battlePage.findMatch": "Tìm đối thủ",
+  "battlePage.findMatch": "Tìm đối thủ (50pt)",
   "battlePage.matchWager": "Điểm cược trận ngẫu nhiên",
   "battlePage.equalWagerHelp": "Hai người chơi phải chọn cùng mức cược. Nhập 0 để chơi không cược.",
   "battlePage.findingMatch": "Đang tìm trận",

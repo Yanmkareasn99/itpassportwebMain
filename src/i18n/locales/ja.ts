@@ -401,7 +401,7 @@ export const ja = {
   "battlePage.room": "ルーム",
   "battlePage.roomsWaitingForMatch": "マッチング待ちのルーム",
   "battlePage.startBattle": "バトル開始",
-  "battlePage.findMatch": "対戦相手を探す",
+  "battlePage.findMatch": "対戦相手を探す(50pt)",
   "battlePage.matchWager": "ランダム対戦の賭けポイント",
   "battlePage.equalWagerHelp": "両者が同じポイント数を選ぶと対戦できます。賭けずに遊ぶには0を入力してください。",
   "battlePage.findingMatch": "マッチング中",

@@ -410,7 +410,7 @@ export const en = {
   "battlePage.room": "Room",
   "battlePage.roomsWaitingForMatch": "Rooms waiting for match",
   "battlePage.startBattle": "Start battle",
-  "battlePage.findMatch": "Find match",
+  "battlePage.findMatch": "Find match (50pt)",
   "battlePage.matchWager": "Random match wager",
   "battlePage.equalWagerHelp": "Both players must choose the same wager. Enter 0 to play without a stake.",
   "battlePage.findingMatch": "Finding a match",
