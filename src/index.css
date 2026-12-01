@@ -290,6 +290,7 @@ html.dark .profile-avatar-gradient {
 
 .app-shell {
   width: 100%;
+  box-sizing: border-box;
   max-width: 1400px;
   margin-left: auto;
   margin-right: auto;
