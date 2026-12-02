@@ -18,6 +18,16 @@ EXCEPTION WHEN OTHERS THEN
 END;
 $$;
 
+CREATE FUNCTION pg_temp.accept_offer(match_id uuid, creator uuid, opponent uuid)
+RETURNS void LANGUAGE plpgsql AS $$
+BEGIN
+  PERFORM set_config('request.jwt.claim.sub', creator::text, true);
+  PERFORM public.respond_to_ranked_offer(match_id, true);
+  PERFORM set_config('request.jwt.claim.sub', opponent::text, true);
+  PERFORM public.respond_to_ranked_offer(match_id, true);
+END;
+$$;
+
 WITH cases (gap, win, draw, loss) AS (
   VALUES (0, 16, 0, -16), (100, 12, -4, -20), (200, 8, -8, -24), (300, 5, -11, -27), (400, 3, -13, -29)
 )
@@ -92,7 +102,7 @@ BEGIN
 
   UPDATE battle_v3.settings SET elo_k_factor = 64;
   UPDATE public.profiles SET name = 'Renamed player' WHERE id = creator;
-  UPDATE public.battle_rooms SET v3_state = 'ready' WHERE id = game;
+  PERFORM pg_temp.accept_offer(game, creator, opponent);
   UPDATE public.battle_rooms SET v3_state = 'countdown' WHERE id = game;
   UPDATE public.battle_rooms SET v3_state = 'active' WHERE id = game;
   UPDATE public.battle_rooms SET v3_state = 'round_results', creator_score = 2, opponent_score = 3 WHERE id = game;
@@ -129,7 +139,7 @@ BEGIN
   VALUES (creator, opponent, 'v3', 'ranked', 'awaiting_acceptance') RETURNING id INTO next_game;
   PERFORM pg_temp.assert_true((SELECT k_factor = 64 AND creator_rating = 1376 AND opponent_rating = 1224
     FROM battle_v3.ranked_rating_snapshots WHERE match_id = next_game), 'the next offer uses the new K and post-match ratings');
-  UPDATE public.battle_rooms SET v3_state = 'ready' WHERE id = next_game;
+  PERFORM pg_temp.accept_offer(next_game, creator, opponent);
   UPDATE public.battle_rooms SET v3_state = 'countdown' WHERE id = next_game;
   UPDATE public.battle_rooms SET v3_state = 'forfeited', winner_id = opponent WHERE id = next_game;
   PERFORM pg_temp.assert_true((SELECT array_agg(outcome::text ORDER BY outcome::text) = ARRAY['forfeit_loss', 'forfeit_win']
@@ -140,7 +150,7 @@ BEGIN
 
   INSERT INTO public.battle_rooms (creator_id, opponent_id, status, v3_mode, v3_state)
   VALUES (creator, observer, 'v3', 'ranked', 'awaiting_acceptance') RETURNING id INTO next_game;
-  UPDATE public.battle_rooms SET v3_state = 'ready' WHERE id = next_game;
+  PERFORM pg_temp.accept_offer(next_game, creator, observer);
   UPDATE public.battle_rooms SET v3_state = 'countdown' WHERE id = next_game;
   UPDATE public.battle_rooms SET v3_state = 'active' WHERE id = next_game;
   UPDATE public.battle_rooms SET v3_state = 'round_results' WHERE id = next_game;
@@ -170,7 +180,7 @@ BEGIN
 
   INSERT INTO public.battle_rooms (creator_id, opponent_id, status, v3_mode, v3_state)
   VALUES (creator, opponent, 'v3', 'ranked', 'awaiting_acceptance') RETURNING id INTO next_game;
-  UPDATE public.battle_rooms SET v3_state = 'ready' WHERE id = next_game;
+  PERFORM pg_temp.accept_offer(next_game, creator, opponent);
   PERFORM set_config('request.jwt.claim.sub', opponent::text, true);
   PERFORM public.delete_own_account();
   PERFORM pg_temp.assert_true((SELECT v3_state = 'cancelled' FROM public.battle_rooms WHERE id = next_game)

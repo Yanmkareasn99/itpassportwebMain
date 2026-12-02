@@ -130,8 +130,11 @@ BEGIN
   PERFORM pg_temp.expect_error(format('UPDATE public.battle_rooms SET v3_mode = ''private'' WHERE id = %L', ranked_id), '55000');
   PERFORM pg_temp.expect_error(format('UPDATE public.battle_rooms SET v3_state = ''ready'' WHERE id = %L', private_id), '23514');
 
+  PERFORM set_config('request.jwt.claim.sub', '11111111-0000-4000-8000-000000000001', true);
+  PERFORM public.respond_to_ranked_offer(ranked_id, true);
+  PERFORM set_config('request.jwt.claim.sub', guest_id::text, true);
+  PERFORM public.respond_to_ranked_offer(ranked_id, true);
   UPDATE battle_v3.settings SET enabled = false;
-  UPDATE public.battle_rooms SET v3_state = 'ready' WHERE id = ranked_id;
   UPDATE public.battle_rooms SET v3_state = 'countdown' WHERE id = ranked_id;
   UPDATE public.battle_rooms SET v3_state = 'active' WHERE id = ranked_id;
   UPDATE public.battle_rooms SET v3_state = 'round_results' WHERE id = ranked_id;

@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { ArrowLeft, ArrowRight, CheckCircle, Coins, Flame, Lightbulb, ListChecks, Play, RefreshCw, RotateCcw, Swords, Tag, Timer, Trophy, User, Users, X, XCircle, Zap } from 'lucide-react';
 import BattlePlayerRank from '../components/BattlePlayerRank';
+import RankedOfferPanel from '../components/RankedOfferPanel';
 import Layout from '../components/Layout';
 import { supabase, isSupabaseEnabled } from '../lib/supabase';
 import { useAuth } from '../contexts/AuthContext';
@@ -1018,6 +1019,7 @@ export default function BattlePage({ currentPage, onNavigate }: BattlePageProps)
           </div>
 
           {isSupabaseEnabled && profile && <BattlePlayerRank key={profile.id} />}
+          {isSupabaseEnabled && profile && <RankedOfferPanel key={`offer-${profile.id}`} />}
 
           {/* Mode tiles */}
           <div className="grid grid-cols-2 gap-3">

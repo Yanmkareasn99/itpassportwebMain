@@ -76,7 +76,11 @@ vi.mock('../../src/lib/supabase', () => ({
     },
     channel: mocks.channel,
     removeChannel: vi.fn(),
-    rpc: (name: string, args?: unknown) => name === 'get_player_rating' ? { maybeSingle: mocks.getRank } : mocks.rpc(name, args),
+    rpc: (name: string, args?: unknown) => {
+      if (name === 'get_player_rating') return { maybeSingle: mocks.getRank };
+      if (name === 'get_ranked_match_offer') return Promise.resolve({ data: null, error: null });
+      return mocks.rpc(name, args);
+    },
   },
 }));
 

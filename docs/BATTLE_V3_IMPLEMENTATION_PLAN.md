@@ -140,6 +140,16 @@ Both players reserve a ranked slot during offer creation. The slot's user key pr
 
 Run `psql -h 127.0.0.1 -p 54322 -U postgres -d postgres -v ON_ERROR_STOP=1 -f tests/db/ranked_elo.sql` against a local Supabase database to verify the Elo outcomes, snapshot isolation, rating history, and rollback on settlement failure. In isolated PostgreSQL 17.12, the SQL and TypeScript calculations agreed on 78,072 tested outcomes, and competing database sessions confirmed single admission and single settlement. [Ranked Elo integration test](../tests/db/ranked_elo.sql) · [Elo unit tests](../tests/lib/elo.test.ts)
 
+### Phase 4 implementation
+
+The ranked base wager starts at 50 MC and is editable in the existing admin coin settings. Offer creation calculates both original transfers from the Elo expectation. PostgreSQL uses the limiting balance as an exact fraction to floor both effective transfers. For 1400 RP versus 1200 RP, the original transfers are 24 MC if the higher-rated player wins and 76 MC if the lower-rated player wins. Under the same ratings, 0 MC on either side with a positive potential loss reduces both transfers to 0 MC. [Escrow migration](../supabase/migrations/20261202003000_add_ranked_wager_escrow.sql)
+
+The Battle lobby fetches the participant-scoped offer. It shows the two players, their rank badges and RP, the remaining acceptance time, and the RP and MC outcomes. Only the second acceptance can reserve funds. The server rechecks the frozen ratings and both balances under locks. If a player can no longer agree to the saved terms, the server cancels the offer and stores requeue requests for the Phase 6 matchmaking queue. A reduced offer keeps the saved transfers when balances increase. [Ranked offer panel](../src/components/RankedOfferPanel.tsx)
+
+An accepted match reserves each player's maximum loss in the existing wallet. The same database transaction settles ratings, releases escrow, and writes a ledger record for each deduction, refund, or transfer. Results display the net coin change. Wallet and ledger balances were widened to `bigint` because a funded winner can receive a legitimate transfer beyond the old integer wallet limit. Individual ledger deltas remain integers. [Wallet migration](../supabase/migrations/20261202002500_widen_coin_wallet_values.sql)
+
+Run `psql -h 127.0.0.1 -p 54322 -U postgres -d postgres -v ON_ERROR_STOP=1 -f tests/db/ranked_wagers.sql` on a local Supabase database to verify pricing, zero balances, permissions, refunds, and atomic failure recovery. In isolated PostgreSQL 17.12, competing transactions confirmed single reservation and settlement, including a wallet spend that invalidated an offer during acceptance. The upgrade preserved existing ledger entries and exercised legacy login rewards and matchmaking above the original balance limit. The server flag controls admission. Phase 6 supplies new offers and consumes requeue requests. Phase 10 adds unattended recovery. [Ranked wager integration test](../tests/db/ranked_wagers.sql)
+
 ### Phase sequence
 
 | Phase | Scope and verification checkpoint |

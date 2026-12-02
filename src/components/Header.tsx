@@ -132,6 +132,9 @@ export default function Header({ title, subtitle, onNavigate }: HeaderProps) {
       case 'battle_cancel_refund':
       case 'battle_expired_refund': return translate(language, 'header.battleRefund');
       case 'battle_win_payout': return translate(language, 'header.battleWin');
+      case 'ranked_wager_lock': return translate(language, 'header.rankedWagerLock');
+      case 'ranked_wager_refund': return translate(language, 'header.rankedWagerRefund');
+      case 'ranked_wager_win': return translate(language, 'header.rankedWagerWin');
       default: return entry.reason.replace(/_/g, ' ');
     }
   }

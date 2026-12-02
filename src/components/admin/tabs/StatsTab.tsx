@@ -5,6 +5,7 @@ import { useLanguage } from '../../../contexts/LanguageContext';
 import { supabase } from '../../../lib/supabase';
 import { calculateAccuracy } from '../../../lib/scoring';
 import { fetchPointSettings, updatePointSetting } from '../../../lib/points';
+import { MAX_RANKED_BASE_WAGER } from '../../../lib/rankedOffers';
 import { PointSetting } from '../../../types';
 
 interface StatsData {
@@ -113,6 +114,7 @@ export default function StatsTab() {
     practice_wrong_points: translate(language, 'ui.practiceWrong'),
     mock_correct_points: translate(language, 'ui.mockCorrect'),
     mock_wrong_points: translate(language, 'ui.mockWrong'),
+    ranked_base_wager: translate(language, 'ui.rankedBaseWager'),
   };
 
   return (
@@ -144,6 +146,7 @@ export default function StatsTab() {
               <input
                 type="number"
                 min={0}
+                max={setting.key === 'ranked_base_wager' ? MAX_RANKED_BASE_WAGER : undefined}
                 value={setting.value}
                 onChange={event => void handlePointSettingChange(setting.key, Number(event.target.value))}
                 className="mt-2 w-full rounded-lg border border-gray-200 bg-white px-3 py-2 text-sm font-semibold text-gray-800 focus:outline-none focus:ring-2 focus:ring-blue-500"
