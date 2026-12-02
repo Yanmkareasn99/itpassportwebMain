@@ -410,6 +410,7 @@
   "battlePage.matchmakingHelp": "Hãy giữ trang này mở. Trận đấu tự động bắt đầu sau khi điểm cược của cả hai được giữ.",
   "battlePage.cancelMatchmaking": "Hủy tìm kiếm",
   "battlePage.studyMenu": "menu",
+  "battlePage.trainingBattle": "Đấu luyện tập",
   "battlePage.testYourselfBySolvingQuestionsAgainstAnAi":
     "Đấu với AI để kiểm tra kỹ năng của bạn!",
   "battlePage.tryAgain": "Thử lại!",

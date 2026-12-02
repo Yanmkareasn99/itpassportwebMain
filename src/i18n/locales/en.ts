@@ -422,6 +422,7 @@ export const en = {
   "battlePage.matchmakingHelp": "Keep this page open. The battle starts automatically when both wagers are secured.",
   "battlePage.cancelMatchmaking": "Cancel search",
   "battlePage.studyMenu": "Study menu",
+  "battlePage.trainingBattle": "Training Battle",
   "battlePage.testYourselfBySolvingQuestionsAgainstAnAi":
     "Test yourself by solving questions against an AI rival!",
   "battlePage.tryAgain": "Try again!",

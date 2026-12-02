@@ -1,6 +1,7 @@
 import { act, fireEvent, render, screen, within } from '@testing-library/react';
 import { beforeEach, afterEach, describe, expect, it, vi } from 'vitest';
 import BattlePage from '../../src/pages/BattlePage';
+import { invalidatePracticeQuestionCache } from '../../src/lib/practice';
 import { PRACTICE_PROGRESS_CHANGED_EVENT } from '../../src/lib/practiceProgressEvents';
 
 const mocks = vi.hoisted(() => ({
@@ -22,6 +23,7 @@ const mocks = vi.hoisted(() => ({
   matchRooms: [] as Array<Record<string, unknown>>,
   answers: [] as Array<{ user_id: string; question_id: string; selected_choice_id: string | null; is_correct: boolean }>,
   balance: 100,
+  questionCount: 1,
   rankings: [
     { ranking_position: 1, user_id: 'alice', name: 'Alice', win_count: 4, correct_answer_count: 100 },
     { ranking_position: 2, user_id: 'me', name: 'Me', win_count: 3, correct_answer_count: 120 },
@@ -58,9 +60,14 @@ vi.mock('../../src/lib/supabase', () => ({
         ? creatorToExclude
           ? mocks.matchRooms.filter(room => room.creator_id !== creatorToExclude)
           : [{ ...mocks.room }]
-        : table === 'battle_answers' ? [...mocks.answers] : table === 'questions' ? [{ id: 'q1', question_text: 'Test question', answer_choices: [{ id: 'a1', choice_text: 'Answer A', sort_order: 0, is_correct: true }] }] : [];
+        : table === 'battle_answers' ? [...mocks.answers] : table === 'questions' ? Array.from({ length: mocks.questionCount }, (_, index) => ({
+          id: `q${index + 1}`,
+          question_text: 'Test question',
+          answer_choices: [{ id: `a${index + 1}`, choice_text: 'Answer A', sort_order: 0, is_correct: true }],
+        })) : [];
       const query = {
         select: () => query, eq: () => query, neq: (_column: string, value: string) => { creatorToExclude = value; return query; }, or: () => query, order: () => query, limit: () => query, in: () => query,
+        range: () => query,
         single: async () => ({ data: { ...mocks.room }, error: null }),
         then: (resolve: (value: unknown) => void) => Promise.resolve({ data: data(), error: null }).then(resolve),
       };
@@ -117,9 +124,11 @@ async function resume() {
 beforeEach(() => {
   vi.useFakeTimers();
   vi.clearAllMocks();
+  invalidatePracticeQuestionCache();
   mocks.room.id = 'room-1';
   mocks.room.status = 'waiting';
   mocks.balance = 100;
+  mocks.questionCount = 1;
   mocks.room.time_per_question_seconds = 30;
   mocks.room.wager_points = 50;
   mocks.room.creator_id = 'me';
@@ -184,6 +193,32 @@ beforeEach(() => {
   mocks.complete.mockImplementation(async () => { mocks.room.status = 'completed'; return { ...mocks.room, winner_id: 'them' }; });
 });
 afterEach(() => { vi.useRealTimers(); vi.restoreAllMocks(); });
+
+it('plays and replays a hard training battle at zero balance without online battle writes', async () => {
+  mocks.balance = 0;
+  mocks.questionCount = 5;
+  vi.spyOn(Math, 'random').mockReturnValue(0.7);
+  await renderLobby();
+
+  fireEvent.change(screen.getByRole('combobox', { name: 'Difficulty' }), { target: { value: 'hard' } });
+  fireEvent.click(screen.getByRole('button', { name: 'Training Battle' }));
+  await settle();
+  expect(screen.getByText('Computer')).toBeTruthy();
+
+  for (let round = 0; round < 5; round += 1) {
+    fireEvent.click(screen.getByRole('button', { name: /Answer A/ }));
+    await tick(1);
+  }
+  expect(screen.getByText('You tied with the system.')).toBeTruthy();
+
+  fireEvent.click(screen.getByRole('button', { name: 'Play again' }));
+  await settle();
+  expect(screen.getByText('Computer')).toBeTruthy();
+  expect(mocks.findMatch).not.toHaveBeenCalled();
+  expect(mocks.create).not.toHaveBeenCalled();
+  expect(mocks.submit).not.toHaveBeenCalled();
+  expect(mocks.complete).not.toHaveBeenCalled();
+});
 
 // ---------------------------------------------------------------- Lobby
 

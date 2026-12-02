@@ -118,6 +118,16 @@ Ranked settlement locks the match, checks whether its result is already stored, 
 
 Each phase is reviewed, tested, and committed on the feature branch before asking whether to continue. Phase 1 establishes the mode/state architecture and server enforcement behind the disabled flag. Later phases supply the production behavior those states depend on. The existing player-facing flow stays available during development.
 
+### Phase 1 implementation
+
+The V3 migration adds `v3_mode` and `v3_state` to `battle_rooms`. V3 rooms use `status = 'v3'` as a discriminator, leaving `waiting`, `active`, and `completed` available to legacy callers. A constraint keeps legacy wager, question, and abandonment fields empty for V3 rooms. A database trigger gates admissions and validates state changes under the row lock. It writes the terminal timestamp and rejects subsequent state transitions, including repeated finalization. `get_battle_v3_state` returns a limited snapshot for the two participants. New online admissions are disabled by default. Skill-based offers and private invitations are introduced in Phases 6 and 7. [Lifecycle migration](../supabase/migrations/20261202000000_add_battle_v3_lifecycle.sql)
+
+Training is playable from the lobby at any balance. The difficulty selection controls the local computer opponent, and replays stay in training. Training results are local and no online battle writes are issued. Phase 8 adds opponent response timing and review. [Battle page](../src/pages/BattlePage.tsx) · [Battle test](../tests/pages/BattlePage.test.tsx)
+
+The lifecycle integration test uses three accounts and rolls back its fixtures. Run it with `psql -h 127.0.0.1 -p 54322 -U postgres -d postgres -v ON_ERROR_STOP=1 -f tests/db/battle_v3_lifecycle.sql` after applying migrations to a local Supabase database. Phase 1 was verified on PostgreSQL 17.12 with local Supabase role and schema fixtures. The migration preserved a pending legacy room and its wager across upgrade. Two database connections attempting to finalize the same V3 room produced one terminal result. [Lifecycle integration test](../tests/db/battle_v3_lifecycle.sql)
+
+### Phase sequence
+
 | Phase | Scope and verification checkpoint |
 | --- | --- |
 | 0 | Audit, full baseline suite and this plan. |
@@ -128,7 +138,7 @@ Each phase is reviewed, tested, and committed on the feature branch before askin
 | 5 | Rebalance learning rewards and implement first-correct claims, completed exam validation, goals, and streaks. Check Tokyo date boundaries, legacy data, and concurrency. |
 | 6 | Implement one-click ranked queueing, rating windows, bilateral acceptance, requeueing and timeout choices. Exercise competing sessions and cancellation races. |
 | 7 | Add expiring host-only private codes, settings, readiness, and rematches. Test guest join races, scope and code invalidation. |
-| 8 | Implement standalone training with three configurable difficulties and post-match review. Check isolation from ranked and economy operations. |
+| 8 | Add realistic computer response delays and post-match review to standalone training. Verify the three difficulty levels and isolation from ranked and economy operations. |
 | 9 | Implement synchronized rounds, current-question payloads, deadlines and authoritative results. Check conflicting retries, future submissions, and delayed clients. |
 | 10 | Restore competitive sessions on reconnect and implement forfeit, abandonment, and unattended recovery. Test races between results, expiry, and recovery. |
 | 11 | Complete RLS, grants, RPC boundary reviews, indices, and atomic-settlement integration tests, including old-client compatibility. |

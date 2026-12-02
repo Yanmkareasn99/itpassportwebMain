@@ -6,7 +6,7 @@ import { supabase, isSupabaseEnabled } from '../lib/supabase';
 import { useAuth } from '../contexts/AuthContext';
 import { useLanguage } from '../contexts/LanguageContext';
 import { translateMessage, translate, languageLocales } from '../i18n';
-import { AnswerChoice, BattleRoom, Page, Question } from '../types';
+import { AnswerChoice, BattleMode, BattleRoom, Page, Question } from '../types';
 import { AnswerChoiceContent, QuestionImage } from '../components/QuestionMedia';
 import {
   abandonActiveBattleRoom,
@@ -28,6 +28,7 @@ import {
 import { fetchBattleRankings, type BattleRankingRow } from '../lib/battleRanking';
 import { loadQuestionCatalog, loadQuestionsByIds } from '../lib/practice';
 import { notifyPracticeProgressChanged } from '../lib/practiceProgressEvents';
+import { shuffleItems } from '../lib/questionRandomization';
 import { getErrorMessage } from '../lib/errorHandling';
 
 interface BattlePageProps {
@@ -41,6 +42,10 @@ const DEFAULT_WAGER_POINTS = 50;
 const QUICK_MATCH_WAIT_MS = 10_000;
 // The database uses an integer for the winner's payout (twice the stake).
 const MAX_BATTLE_STAKE = 1_073_741_823;
+const TRAINING_CORRECT_CHANCE = { easy: 0.4, normal: 0.65, hard: 0.85 };
+
+type TrainingDifficulty = keyof typeof TRAINING_CORRECT_CHANCE;
+type TrainingBattle = { mode: Extract<BattleMode, 'training'>; difficulty: TrainingDifficulty };
 
 type BattleStage = 'lobby' | 'matchmaking' | 'waiting' | 'battle' | 'left' | 'result';
 
@@ -155,7 +160,9 @@ export default function BattlePage({ currentPage, onNavigate }: BattlePageProps)
   const [stage, setStage] = useState<BattleStage>('lobby');
   const [rooms, setRooms] = useState<BattleRoom[]>([]);
   const [activeRoom, setActiveRoom] = useState<BattleRoom | null>(null);
-  const [systemBattle, setSystemBattle] = useState(false);
+  const [localBattle, setLocalBattle] = useState<TrainingBattle | null>(null);
+  const [trainingDifficulty, setTrainingDifficulty] = useState<TrainingDifficulty>('normal');
+  const systemBattle = localBattle?.mode === 'training';
   const [questions, setQuestions] = useState<Question[]>([]);
   const [answers, setAnswers] = useState<BattleAnswerRow[]>([]);
   const [currentIndex, setCurrentIndex] = useState(0);
@@ -188,7 +195,7 @@ export default function BattlePage({ currentPage, onNavigate }: BattlePageProps)
   const quickMatching = useRef(false);
   const cancellingMatch = useRef(false);
   const matchPoll = useRef<Promise<BattleRoom | null> | null>(null);
-  const startSystemBattleRef = useRef<(count: number, seconds: number, wager: number) => Promise<void>>(async () => {});
+  const startSystemBattleRef = useRef<(count: number, seconds: number) => Promise<void>>(async () => {});
   const matchmakingStartedAt = useRef<number | null>(null);
   const startingSystemBattle = useRef(false);
   const cancellingRoom = useRef(false);
@@ -273,7 +280,7 @@ export default function BattlePage({ currentPage, onNavigate }: BattlePageProps)
 
   const openMatchedRoom = useCallback((room: BattleRoom) => {
     matchmakingStartedAt.current = null;
-    setSystemBattle(false);
+    setLocalBattle(null);
     setActiveRoom(room);
     setQuestions([]);
     setAnswers([]);
@@ -285,9 +292,11 @@ export default function BattlePage({ currentPage, onNavigate }: BattlePageProps)
 
   const loadRooms = useCallback(async () => {
     if (!isSupabaseEnabled) return;
+    const roomAtRequest = currentRoomId.current;
     try {
       await expireStaleBattleRooms();
     } catch (expirationError) {
+      if (currentRoomId.current !== roomAtRequest) return;
       setError(expirationError instanceof Error ? expirationError.message : 'Unable to expire old battle rooms.');
       return;
     }
@@ -299,6 +308,7 @@ export default function BattlePage({ currentPage, onNavigate }: BattlePageProps)
         : 'status.eq.waiting')
       .order('created_at', { ascending: false })
       .limit(10);
+    if (currentRoomId.current !== roomAtRequest) return;
     if (roomError) {
       setError(roomError.message);
       return;
@@ -419,10 +429,11 @@ export default function BattlePage({ currentPage, onNavigate }: BattlePageProps)
   refreshRoomRef.current = refreshActiveRoom;
 
   useEffect(() => {
+    if (systemBattle) return;
     void loadRooms();
     void loadBalance();
     void loadRankings();
-  }, [loadBalance, loadRankings, loadRooms]);
+  }, [loadBalance, loadRankings, loadRooms, systemBattle]);
 
   useEffect(() => {
     if (!isSupabaseEnabled || !profile?.id) {
@@ -549,7 +560,7 @@ export default function BattlePage({ currentPage, onNavigate }: BattlePageProps)
               openMatchedRoom(matchedRoom);
               return;
             }
-            await startSystemBattleRef.current(DEFAULT_BATTLE_QUESTIONS, DEFAULT_TIME_PER_QUESTION, quickMatchWager);
+            await startSystemBattleRef.current(DEFAULT_BATTLE_QUESTIONS, DEFAULT_TIME_PER_QUESTION);
           } catch (fallbackError) {
             if (!cancelled) {
               setError(getErrorMessage(fallbackError, 'Unable to start a battle. Please try again.'));
@@ -633,7 +644,7 @@ export default function BattlePage({ currentPage, onNavigate }: BattlePageProps)
     setError('');
     try {
       const room = await createOnlineBattleRoom(roomWager, roomCount, roomSeconds);
-      setSystemBattle(false);
+      setLocalBattle(null);
       setActiveRoom(room);
       void loadProfileNames([room.creator_id]);
       setQuestions([]);
@@ -679,15 +690,14 @@ export default function BattlePage({ currentPage, onNavigate }: BattlePageProps)
     }
   }
 
-  async function startSystemBattle(count: number, seconds: number, wager: number) {
+  async function startSystemBattle(count: number, seconds: number, difficulty: TrainingDifficulty = 'normal') {
     if (!profile) return;
     setLoading(true);
     setError('');
     try {
       const catalog = await loadQuestionCatalog();
-      const shuffled = [...catalog].sort(() => Math.random() - 0.5);
-      const selectedQuestions = shuffled.slice(0, count);
-      if (selectedQuestions.length < count) throw new Error('Not enough questions are available for this battle.');
+      const selectedQuestions = shuffleItems(catalog).slice(0, count);
+      if (selectedQuestions.length < count) throw new Error(translate(language, 'ui.loadBattleQuestions'));
       const ids = selectedQuestions.map(item => item.id);
       const room: BattleRoom = {
         id: `system-${Date.now()}`,
@@ -697,7 +707,7 @@ export default function BattlePage({ currentPage, onNavigate }: BattlePageProps)
         status: 'active',
         creator_score: 0,
         opponent_score: 0,
-        wager_points: wager,
+        wager_points: 0,
         question_ids: ids,
         time_per_question_seconds: seconds,
         winner_id: null,
@@ -705,7 +715,7 @@ export default function BattlePage({ currentPage, onNavigate }: BattlePageProps)
         started_at: new Date().toISOString(),
         completed_at: null,
       };
-      setSystemBattle(true);
+      setLocalBattle({ mode: 'training', difficulty });
       setActiveRoom(room);
       setQuestions(selectedQuestions);
       setAnswers([]);
@@ -716,8 +726,8 @@ export default function BattlePage({ currentPage, onNavigate }: BattlePageProps)
       setTimeLeft(seconds);
       setStage('battle');
     } catch (startError) {
-      setError(getErrorMessage(startError, 'Unable to start a battle against the system.'));
-      setStage('lobby');
+      setError(getErrorMessage(startError, translate(language, 'ui.loadBattleQuestions')));
+      if (stage === 'matchmaking') setStage('lobby');
     } finally {
       setLoading(false);
     }
@@ -758,7 +768,7 @@ export default function BattlePage({ currentPage, onNavigate }: BattlePageProps)
     setError('');
     try {
       const room = await joinOnlineBattleRoom(roomId);
-      setSystemBattle(false);
+      setLocalBattle(null);
       setActiveRoom(room);
       setSetupOpen(null);
       setStage('waiting');
@@ -794,7 +804,7 @@ export default function BattlePage({ currentPage, onNavigate }: BattlePageProps)
     if (systemBattle) {
       window.clearTimeout(advanceTimer.current);
       setLeaveConfirmationOpen(false);
-      setSystemBattle(false);
+      setLocalBattle(null);
       setActiveRoom(null);
       setQuestions([]);
       setAnswers([]);
@@ -864,10 +874,10 @@ export default function BattlePage({ currentPage, onNavigate }: BattlePageProps)
     setAnswered(true);
     setError('');
     try {
-      if (systemBattle) {
+      if (localBattle?.mode === 'training') {
         const answerChoices = question.answer_choices ?? [];
         const playerCorrect = Boolean(answerChoices.find(choice => choice.id === choiceId)?.is_correct);
-        const botAnswersCorrectly = Math.random() < 0.65;
+        const botAnswersCorrectly = Math.random() < TRAINING_CORRECT_CHANCE[localBattle.difficulty];
         const correctChoice = answerChoices.find(choice => choice.is_correct);
         const wrongChoices = answerChoices.filter(choice => !choice.is_correct);
         const botChoice = botAnswersCorrectly
@@ -938,7 +948,7 @@ export default function BattlePage({ currentPage, onNavigate }: BattlePageProps)
     } finally {
       submittingAnswer.current = false;
     }
-  }, [activeRoom, answered, currentIndex, loadRoomAnswers, profile?.id, question, questions.length, resetQuestionState, roomTimeLimit, systemBattle]);
+  }, [activeRoom, answered, currentIndex, loadRoomAnswers, localBattle, profile?.id, question, questions.length, resetQuestionState, roomTimeLimit]);
 
   useEffect(() => {
     if (stage !== 'battle' || answered || waitingForOpponent) return;
@@ -1058,6 +1068,31 @@ export default function BattlePage({ currentPage, onNavigate }: BattlePageProps)
           {quickMatchWager > balance && !setupOpen && (
             <p className="text-center text-xs font-semibold text-rose-600 dark:text-rose-300">{translate(language, 'ui.insufficientPoints')}</p>
           )}
+
+          <div className={`${panel} flex flex-wrap items-end gap-3 p-4`}>
+            <label className={`min-w-0 flex-1 text-sm font-semibold ${strong}`}>
+              {translate(language, 'practiceListPage.difficulty')}
+              <select
+                value={trainingDifficulty}
+                onChange={event => setTrainingDifficulty(event.target.value as TrainingDifficulty)}
+                disabled={loading}
+                className={`${inner} mt-1 block w-full px-3 py-2 text-sm focus-visible:outline-violet-500`}
+              >
+                <option value="easy">{translate(language, 'practiceListPage.easy')}</option>
+                <option value="normal">{translate(language, 'practiceListPage.medium')}</option>
+                <option value="hard">{translate(language, 'practiceListPage.hard')}</option>
+              </select>
+            </label>
+            <button
+              type="button"
+              onClick={() => void startSystemBattle(DEFAULT_BATTLE_QUESTIONS, DEFAULT_TIME_PER_QUESTION, trainingDifficulty)}
+              disabled={loading || !profile}
+              className={`${primaryBtn} ${noTapHighlight} px-4 py-2.5`}
+            >
+              <Play aria-hidden className="h-4 w-4" />
+              {translate(language, 'battlePage.trainingBattle')}
+            </button>
+          </div>
 
           {!isSupabaseEnabled && (
             <div className="rounded-2xl bg-amber-50 px-4 py-3 text-sm text-amber-700 ring-1 ring-amber-200 dark:bg-amber-400/10 dark:text-amber-200 dark:ring-amber-400/30">
@@ -1484,7 +1519,7 @@ export default function BattlePage({ currentPage, onNavigate }: BattlePageProps)
     const myName = profile?.name ?? translate(language, 'ui.you');
     const backToLobby = () => {
       setStage('lobby');
-      setSystemBattle(false);
+      setLocalBattle(null);
       setActiveRoom(null);
       setQuestions([]);
       setAnswers([]);
@@ -1494,13 +1529,8 @@ export default function BattlePage({ currentPage, onNavigate }: BattlePageProps)
     };
     const replay = () => {
       if (!activeRoom) return;
-      if (systemBattle) {
-        setStage('lobby');
-        setSystemBattle(false);
-        setActiveRoom(null);
-        setQuestions([]);
-        setAnswers([]);
-        void quickMatch();
+      if (localBattle?.mode === 'training') {
+        void startSystemBattle(activeRoom.question_ids.length, roomTimeLimit, localBattle.difficulty);
         return;
       }
       void createRoom({
@@ -1539,7 +1569,7 @@ export default function BattlePage({ currentPage, onNavigate }: BattlePageProps)
               />
             </div>
 
-            <p className={`relative mt-4 text-xs font-medium ${mute}`}>{translate(language, 'ui.balance', { count: balance.toLocaleString(locale) })}</p>
+            {!systemBattle && <p className={`relative mt-4 text-xs font-medium ${mute}`}>{translate(language, 'ui.balance', { count: balance.toLocaleString(locale) })}</p>}
             <div className="relative mt-4 grid grid-cols-2 gap-3">
               <button type="button" onClick={backToLobby} className={`${noTapHighlight} inline-flex items-center justify-center gap-2 rounded-full bg-transparent px-4 py-3.5 text-sm font-bold text-indigo-600 ring-2 ring-indigo-300 transition hover:bg-indigo-50 focus:outline-none focus-visible:ring-violet-500 dark:text-indigo-200 dark:ring-indigo-400/40 dark:hover:bg-white/5`}>
                 <ArrowLeft className="h-4 w-4" />
@@ -1593,7 +1623,7 @@ export default function BattlePage({ currentPage, onNavigate }: BattlePageProps)
             <p className={`text-sm ${mute}`}>{localText.hint}</p>
           </div>
 
-          <p className={`text-xs font-medium ${mute}`}>{translate(language, 'ui.balance', { count: balance.toLocaleString(locale) })}</p>
+          {!systemBattle && <p className={`text-xs font-medium ${mute}`}>{translate(language, 'ui.balance', { count: balance.toLocaleString(locale) })}</p>}
           <div className="grid grid-cols-2 gap-3">
             <button type="button" onClick={backToLobby} className={`${noTapHighlight} inline-flex items-center justify-center gap-2 rounded-full bg-transparent px-6 py-3.5 text-sm font-bold text-indigo-600 ring-2 ring-indigo-300 transition hover:bg-indigo-50 focus:outline-none focus-visible:ring-violet-500 dark:text-indigo-200 dark:ring-indigo-400/40 dark:hover:bg-white/5`}>
               <ArrowLeft className="h-4 w-4" />
@@ -1634,7 +1664,7 @@ export default function BattlePage({ currentPage, onNavigate }: BattlePageProps)
         <div className="flex justify-end">
           <button
             type="button"
-            onClick={() => setLeaveConfirmationOpen(true)}
+            onClick={() => systemBattle ? void confirmLeaveBattle() : setLeaveConfirmationOpen(true)}
             disabled={loading || activeRoom?.abandoning_user_id === opponentId}
             className={`${noTapHighlight} inline-flex items-center gap-2 rounded-full px-4 py-2 text-xs font-bold text-rose-600 ring-1 ring-rose-200 transition hover:bg-rose-50 disabled:cursor-not-allowed disabled:opacity-40 dark:text-rose-300 dark:ring-rose-400/30 dark:hover:bg-rose-500/10`}
           >

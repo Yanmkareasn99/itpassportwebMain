@@ -413,6 +413,7 @@ export const ja = {
   "battlePage.matchmakingHelp": "このページを開いたままにしてください。両者のポイント確保後、自動的にバトルが始まります。",
   "battlePage.cancelMatchmaking": "検索をキャンセル",
   "battlePage.studyMenu": "学習メニュー",
+  "battlePage.trainingBattle": "トレーニング対戦",
   "battlePage.testYourselfBySolvingQuestionsAgainstAnAi":
     "AIライバルと問題を解き合って腕試し！",
   "battlePage.tryAgain": "もう一度チャレンジ！",
