@@ -520,10 +520,10 @@ export default function SettingsPage({ currentPage, onNavigate, initialView }: S
         )}
 
         {view === 'profile' && (
-          <div className={`rounded-[28px] shadow-[0_20px_40px_rgba(15,23,42,0.06)] ring-1 p-7 ${panelClass}`}>
+          <div className={`min-w-0 rounded-[28px] shadow-[0_20px_40px_rgba(15,23,42,0.06)] ring-1 p-4 sm:p-7 ${panelClass}`}>
             <DetailHeader title={translate(language, 'settingsPage.profile')} />
             <div className="space-y-6">
-              <div className="grid gap-7 md:grid-cols-[minmax(220px,0.8fr)_minmax(0,1.7fr)] md:gap-8">
+              <div className="grid min-w-0 gap-7 md:grid-cols-[minmax(220px,0.8fr)_minmax(0,1.7fr)] md:gap-8">
                 <div className={`flex flex-col items-center justify-center border-b pb-6 md:border-b-0 md:border-r md:pb-0 md:pr-8 ${darkMode ? 'border-slate-700' : 'border-indigo-100'}`}>
                   <div className={`flex h-44 w-44 items-center justify-center overflow-hidden rounded-full border-4 border-indigo-300 bg-indigo-50 shadow-sm sm:h-56 sm:w-56 ${darkMode ? 'bg-slate-800' : ''}`}>
                     {selectedAvatar ? (
@@ -545,7 +545,7 @@ export default function SettingsPage({ currentPage, onNavigate, initialView }: S
                     {currentAvatarChoice ? translate(language, currentAvatarChoice.labelKey) : translate(language, 'settingsPage.avatarNone')}
                   </p>
                 </div>
-                <div className="space-y-3">
+                <div className="min-w-0 space-y-3">
                   {[
                     { label: translate(language, 'settingsPage.name'), value: name, onChange: setName, placeholder: translate(language, 'settingsPage.namePlaceholder'), icon: UserRound, required: true },
                     { label: translate(language, 'settingsPage.studentId'), value: studentId, onChange: setStudentId, placeholder: translate(language, 'settingsPage.studentIdPlaceholder'), icon: IdCard },
@@ -553,9 +553,9 @@ export default function SettingsPage({ currentPage, onNavigate, initialView }: S
                   ].map(field => {
                     const Icon = field.icon;
                     return (
-                      <label key={field.label} className={`flex items-center gap-3 rounded-2xl border px-4 py-3 ${darkMode ? 'border-slate-700 bg-slate-800/60' : 'border-indigo-100 bg-white'}`}>
-                        <span className="flex h-12 w-12 shrink-0 items-center justify-center rounded-full bg-indigo-50 text-indigo-600 dark:bg-indigo-950/50 dark:text-indigo-300">
-                          <Icon className="h-6 w-6" />
+                      <label key={field.label} className={`flex min-w-0 items-center gap-2.5 rounded-2xl border px-3 py-2.5 sm:gap-3 sm:px-4 sm:py-3 ${darkMode ? 'border-slate-700 bg-slate-800/60' : 'border-indigo-100 bg-white'}`}>
+                        <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-indigo-50 text-indigo-600 dark:bg-indigo-950/50 dark:text-indigo-300 sm:h-12 sm:w-12">
+                          <Icon className="h-5 w-5 sm:h-6 sm:w-6" />
                         </span>
                         <span className="min-w-0 flex-1">
                           <span className={`block text-sm font-medium ${panelMutedClass}`}>{field.label}</span>
@@ -565,15 +565,15 @@ export default function SettingsPage({ currentPage, onNavigate, initialView }: S
                             onChange={event => field.onChange(event.target.value)}
                             placeholder={field.placeholder}
                             required={field.required}
-                            className={`w-full border-0 bg-transparent p-0 text-base font-semibold focus:outline-none focus:ring-0 ${darkMode ? 'text-slate-100 placeholder:text-slate-500' : 'text-indigo-950 placeholder:text-slate-400'}`}
+                            className={`block min-w-0 max-w-full w-full border-0 bg-transparent p-0 text-sm font-semibold focus:outline-none focus:ring-0 sm:text-base ${darkMode ? 'text-slate-100 placeholder:text-slate-500' : 'text-indigo-950 placeholder:text-slate-400'}`}
                           />
                         </span>
                       </label>
                     );
                   })}
-                  <div className={`flex items-center gap-3 rounded-2xl border px-4 py-3 ${darkMode ? 'border-slate-700 bg-slate-800/60' : 'border-indigo-100 bg-indigo-50/70'}`}>
-                    <span className="flex h-12 w-12 shrink-0 items-center justify-center rounded-full bg-indigo-100 text-indigo-600 dark:bg-indigo-950/50 dark:text-indigo-300">
-                      <Mail className="h-6 w-6" />
+                  <div className={`flex min-w-0 items-center gap-2.5 rounded-2xl border px-3 py-2.5 sm:gap-3 sm:px-4 sm:py-3 ${darkMode ? 'border-slate-700 bg-slate-800/60' : 'border-indigo-100 bg-indigo-50/70'}`}>
+                    <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-indigo-100 text-indigo-600 dark:bg-indigo-950/50 dark:text-indigo-300 sm:h-12 sm:w-12">
+                      <Mail className="h-5 w-5 sm:h-6 sm:w-6" />
                     </span>
                     <span className="min-w-0 flex-1">
                       <span className={`block text-sm font-medium ${panelMutedClass}`}>{translate(language, 'settingsPage.emailAddress')}</span>
