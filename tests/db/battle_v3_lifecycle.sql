@@ -44,7 +44,7 @@ VALUES ('22222222-0000-4000-8000-000000000002',
         '11111111-0000-4000-8000-000000000001', 'v3', 'private', 'private_room_waiting');
 
 INSERT INTO public.battle_rooms (id, creator_id)
-VALUES ('22222222-0000-4000-8000-000000000003', '11111111-0000-4000-8000-000000000001');
+VALUES ('22222222-0000-4000-8000-000000000003', '11111111-0000-4000-8000-000000000003');
 
 SELECT pg_temp.expect_error($query$
   INSERT INTO public.battle_rooms (creator_id, status, v3_mode, v3_state)

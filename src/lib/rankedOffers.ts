@@ -20,7 +20,7 @@ export interface RankedMatchOffer {
   state: BattleRoomState;
   server_time: string;
   expires_at: string;
-  cancellation_reason: 'offer_changed' | 'declined' | 'admissions_closed' | null;
+  cancellation_reason: 'offer_changed' | 'declined' | 'admissions_closed' | 'search_cancelled' | null;
   reduced: boolean;
   you_accepted: boolean;
   opponent_accepted: boolean;

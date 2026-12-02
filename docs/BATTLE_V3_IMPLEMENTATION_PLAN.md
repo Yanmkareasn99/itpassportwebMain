@@ -160,6 +160,18 @@ The server grades practice answers and assigns and grades authenticated mock exa
 
 Run `psql -h 127.0.0.1 -p 54322 -U postgres -d postgres -v ON_ERROR_STOP=1 -f tests/db/study_rewards.sql` on a local Supabase database. The isolated PostgreSQL 17.12 upgrade preserved an existing wallet and ledger entry exactly and prevented another payout for the paid question. Two independent authenticated sessions confirmed single payouts for practice, mock completion, the daily goal, and daily login under concurrent submission. [Study rewards integration test](../tests/db/study_rewards.sql)
 
+### Phase 6 implementation
+
+Find Match submits no player-selected rules. The server extends the existing queue with ranked search IDs, rating snapshots, heartbeats and offer reservations. A search ID lets delayed requests renew only the search that issued them. The maximum difference for each player is 100 RP at entry, 200 RP after 10 seconds, 300 RP after 20 seconds and 400 RP after 40 seconds. Both limits must apply. The server gives older entries a bounded priority boost and randomly picks from up to three of the best eligible candidates. [Matchmaking migration](../supabase/migrations/20261202006000_add_ranked_matchmaking.sql)
+
+The defaults are five-second heartbeats, 20-second stale expiry and a ten-second offer deadline. A decline or timeout returns a player who accepted to their original queue position while their search remains live. Three explicit declines in five minutes trigger a 30-second cooldown. The same pair can start at most two matches in 30 minutes. The heartbeat, expiry, deadline, cooldown and repeat-pair defaults are configurable in the server settings. [Matchmaking migration](../supabase/migrations/20261202006000_add_ranked_matchmaking.sql)
+
+Both players share one private, ordered set of five canonical questions. The server uses the catalog's subject and difficulty metadata, prioritizing subject variety and then the least-used difficulty. Untagged questions fill any shortage. The match rules allow 30 seconds per question, one point per correct answer, zero points for incorrect or unanswered questions, and draws. The catalog has a shared question stem and answer choices with localized explanations. The synchronized round engine in Phase 9 will deliver that canonical content and support equivalent question translations. [Ranked question selection and rules](../supabase/migrations/20261202006000_add_ranked_matchmaking.sql)
+
+The lobby displays elapsed time, rating range, rank and the match offer. At 60 seconds, players can keep searching, cancel, or cancel and choose training. A cancellation that loses a race to bilateral acceptance returns the active ranked match. The server reserves coins and activates a queue-issued match in the acceptance transaction. Ranked admission stays disabled by default during phased rollout. Phase 9 adds the playable round flow. Legacy searches continue through their existing RPCs and use separate entries in the same table. [Battle lobby](../src/pages/BattlePage.tsx)
+
+Run `psql -h 127.0.0.1 -p 54322 -U postgres -d postgres -v ON_ERROR_STOP=1 -f tests/db/ranked_matchmaking.sql` on a local Supabase database. Separate authenticated connections in isolated PostgreSQL 17.12 confirmed that competing requests create one offer, that either cancellation or acceptance can win safely, and that escrow is held only for the match that activates. A representative upgrade preserved and successfully drained an existing legacy queue entry. [Matchmaking integration test](../tests/db/ranked_matchmaking.sql)
+
 ### Phase sequence
 
 | Phase | Scope and verification checkpoint |
