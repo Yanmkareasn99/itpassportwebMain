@@ -66,36 +66,36 @@ beforeEach(() => {
   ]);
 });
 
-it('opens earned and spent point history from the points badge', async () => {
+it('opens earned and spent coin history from the Manabi Coin badge', async () => {
   render(<Header title="Home" onNavigate={vi.fn()} />);
 
-  fireEvent.click(screen.getByRole('button', { name: 'Open points history' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Open Manabi Coin history' }));
 
-  expect(await screen.findByText('Points history')).toBeTruthy();
+  expect(await screen.findByText('Manabi Coin history')).toBeTruthy();
   expect(screen.queryByText('Practice correct')).toBeNull();
-  fireEvent.click(screen.getByRole('button', { name: /\+50 pts/ }));
+  fireEvent.click(screen.getByRole('button', { name: /\+50 MC/ }));
   expect(screen.getByText('Practice correct')).toBeTruthy();
-  fireEvent.click(screen.getByRole('button', { name: /-100 pts/ }));
+  fireEvent.click(screen.getByRole('button', { name: /-100 MC/ }));
   expect(screen.getByText('Battle wager')).toBeTruthy();
-  expect(screen.getByText('+50')).toBeTruthy();
-  expect(screen.getByText('-100')).toBeTruthy();
+  expect(screen.getAllByText('+50 MC')).toHaveLength(2);
+  expect(screen.getAllByText('-100 MC')).toHaveLength(2);
   await waitFor(() => expect(mocks.getPointHistory).toHaveBeenCalledWith('user-1'));
 });
 
-it('shows an empty state when the user has no point activity', async () => {
+it('shows an empty state when the user has no coin activity', async () => {
   mocks.getPointHistory.mockResolvedValueOnce([]);
   render(<Header title="Home" onNavigate={vi.fn()} />);
 
-  fireEvent.click(screen.getByRole('button', { name: 'Open points history' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Open Manabi Coin history' }));
 
-  expect(await screen.findByText('No points activity yet.')).toBeTruthy();
+  expect(await screen.findByText('No Manabi Coin activity yet.')).toBeTruthy();
 });
 
-it('shows an error when point history cannot be loaded', async () => {
+it('shows an error when coin history cannot be loaded', async () => {
   mocks.getPointHistory.mockRejectedValueOnce(new Error('Connection failed'));
   render(<Header title="Home" onNavigate={vi.fn()} />);
 
-  fireEvent.click(screen.getByRole('button', { name: 'Open points history' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Open Manabi Coin history' }));
 
-  expect((await screen.findByRole('alert')).textContent).toContain('Unable to load points history.');
+  expect((await screen.findByRole('alert')).textContent).toContain('Unable to load Manabi Coin history.');
 });

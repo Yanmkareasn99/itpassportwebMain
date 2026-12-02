@@ -1,4 +1,4 @@
-import { languageLocales, translateMessage, translate } from '../i18n';
+import { formatCoinAmount, translateMessage, translate } from '../i18n';
 import { useState, useEffect, useMemo, useRef } from 'react';
 import { ChevronLeft, ChevronRight, CheckCircle, XCircle, Flag, ArrowLeft, Sparkles, Loader, MessageCircle } from 'lucide-react';import Layout from '../components/Layout';
 import { supabase } from '../lib/supabase';
@@ -673,7 +673,7 @@ export default function PracticeQuestionPage({
                             key={`${question.id}-${selectedChoiceId}`}
                             className="point-gain inline-flex shrink-0 items-center rounded-full bg-emerald-100 px-2 py-1 text-xs font-extrabold text-emerald-700"
                           >
-                            +{answerPointsAdded.toLocaleString(languageLocales[language])}
+                            {formatCoinAmount(language, answerPointsAdded, true)}
                           </span>
                         )}
                       </>
@@ -688,7 +688,7 @@ export default function PracticeQuestionPage({
                               key={`${question.id}-${selectedChoiceId}`}
                               className="point-gain inline-flex shrink-0 items-center rounded-full bg-emerald-100 px-2 py-1 text-xs font-extrabold text-emerald-700"
                             >
-                              +{answerPointsAdded.toLocaleString(languageLocales[language])}
+                              {formatCoinAmount(language, answerPointsAdded, true)}
                             </span>
                           )}
                         </>

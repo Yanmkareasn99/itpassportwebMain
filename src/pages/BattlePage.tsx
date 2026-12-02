@@ -1,11 +1,12 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { ArrowLeft, ArrowRight, CheckCircle, Coins, Flame, Lightbulb, ListChecks, Play, RefreshCw, RotateCcw, Swords, Tag, Timer, Trophy, User, Users, X, XCircle, Zap } from 'lucide-react';
+import BattlePlayerRank from '../components/BattlePlayerRank';
 import Layout from '../components/Layout';
 import { supabase, isSupabaseEnabled } from '../lib/supabase';
 import { useAuth } from '../contexts/AuthContext';
 import { useLanguage } from '../contexts/LanguageContext';
-import { translateMessage, translate, languageLocales } from '../i18n';
+import { formatCoinAmount, translateMessage, translate, languageLocales } from '../i18n';
 import { AnswerChoice, BattleMode, BattleRoom, Page, Question } from '../types';
 import { AnswerChoiceContent, QuestionImage } from '../components/QuestionMedia';
 import {
@@ -250,7 +251,7 @@ export default function BattlePage({ currentPage, onNavigate }: BattlePageProps)
       const points = await getPointBalance(profile.id);
       setBalance(points.balance);
     } catch (balanceError) {
-      setError(balanceError instanceof Error ? balanceError.message : 'Unable to load points.');
+      setError(getErrorMessage(balanceError, translate('en', 'ui.loadPoints')));
     }
   }, [profile]);
 
@@ -1016,6 +1017,8 @@ export default function BattlePage({ currentPage, onNavigate }: BattlePageProps)
             />
           </div>
 
+          {isSupabaseEnabled && profile && <BattlePlayerRank key={profile.id} />}
+
           {/* Mode tiles */}
           <div className="grid grid-cols-2 gap-3">
             <button
@@ -1062,7 +1065,7 @@ export default function BattlePage({ currentPage, onNavigate }: BattlePageProps)
             <Play className="h-6 w-6 fill-amber-950" />
             {loading
               ? (language === 'vi' ? 'Đang tìm đối thủ...' : language === 'ja' ? '対戦相手を検索中...' : 'Finding opponent...')
-              : translate(language, 'battlePage.findMatch')}
+              : translate(language, 'battlePage.findMatch', { count: quickMatchWager.toLocaleString(locale) })}
           </button>
 
           {quickMatchWager > balance && !setupOpen && (
@@ -1168,7 +1171,7 @@ export default function BattlePage({ currentPage, onNavigate }: BattlePageProps)
                     >
                       <Zap className="h-4 w-4" />
                       {translate(language, 'ui.createRoom')}
-                      <span className="rounded-full bg-white/50 px-2 py-0.5 text-[11px] normal-case">({wagerPoints.toLocaleString(locale)} {translate(language, 'ui.points')})</span>
+                      <span className="rounded-full bg-white/50 px-2 py-0.5 text-[11px] normal-case">({formatCoinAmount(language, wagerPoints)})</span>
                       <ArrowRight className="h-4 w-4" />
                     </button>
                   </>
@@ -1565,7 +1568,7 @@ export default function BattlePage({ currentPage, onNavigate }: BattlePageProps)
                 icon={systemBattle ? ListChecks : Flame}
                 tint={systemBattle ? 'text-sky-500' : 'text-orange-500'}
                 label={translate(language, systemBattle ? 'ui.battleCorrect' : 'ui.pointsAdded')}
-                value={systemBattle ? `${opponentScore}/${totalQuestions}` : `+${pointsAdded.toLocaleString(locale)}`}
+                value={systemBattle ? `${opponentScore}/${totalQuestions}` : formatCoinAmount(language, pointsAdded, true)}
               />
             </div>
 
@@ -1614,7 +1617,7 @@ export default function BattlePage({ currentPage, onNavigate }: BattlePageProps)
               icon={systemBattle ? ListChecks : Coins}
               tint={systemBattle ? 'text-sky-500' : 'text-amber-500'}
               label={translate(language, systemBattle ? 'ui.battleCorrect' : draw ? 'ui.pointsAdded' : 'ui.pointsDeducted')}
-              value={systemBattle ? `${opponentScore}/${totalQuestions}` : draw ? `+${pointsAdded.toLocaleString(locale)}` : `-${pointsDeducted.toLocaleString(locale)}`}
+              value={systemBattle ? `${opponentScore}/${totalQuestions}` : formatCoinAmount(language, draw ? pointsAdded : -pointsDeducted, true)}
             />
           </div>
 

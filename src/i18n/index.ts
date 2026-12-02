@@ -40,6 +40,11 @@ export function translate(
   );
 }
 
+export function formatCoinAmount(language: Language, amount: number, signed = false) {
+  const count = amount.toLocaleString(languageLocales[language], { signDisplay: signed ? 'always' : 'auto' });
+  return translate(language, 'ui.pointAmount', { count });
+}
+
 export function isLanguage(value: string | null): value is Language {
   return supportedLanguages.includes(value as Language);
 }
@@ -64,6 +69,8 @@ const messageTemplates = (Object.keys(en) as TranslationKey[])
   }).sort((a, b) => a.names.length - b.names.length);
 
 export function translateMessage(language: Language, message: string): string {
+  // Legacy wager RPCs still emit this message.
+  if (message === 'Insufficient points') return translate(language, 'ui.insufficientPoints');
   if (!message || language === 'en') return message;
   for (const { key, names, pattern } of messageTemplates) {
     const match = message.match(pattern);

@@ -126,6 +126,12 @@ Training is playable from the lobby at any balance. The difficulty selection con
 
 The lifecycle integration test uses three accounts and rolls back its fixtures. Run it with `psql -h 127.0.0.1 -p 54322 -U postgres -d postgres -v ON_ERROR_STOP=1 -f tests/db/battle_v3_lifecycle.sql` after applying migrations to a local Supabase database. Phase 1 was verified on PostgreSQL 17.12 with local Supabase role and schema fixtures. The migration preserved a pending legacy room and its wager across upgrade. Two database connections attempting to finalize the same V3 room produced one terminal result. [Lifecycle integration test](../tests/db/battle_v3_lifecycle.sql)
 
+### Phase 2 implementation
+
+`profile_points` and `point_ledger` continue to hold Manabi Coin balances and transactions under their original database names. The interface uses MC for balances, study rewards and legacy wagers. Rank Points live in `battle_v3.player_ratings`. The migration initializes existing accounts at 1000 RP and adds a signup trigger for new accounts. The lobby reads the signed-in player's rating and placement count via `get_player_rating()` and derives the badge at display time. A player remains Unranked until five placements. Elo and ranked settlement in Phase 3 will define how valid ranked outcomes advance these counters. [Ratings migration](../supabase/migrations/20261202001000_add_player_ratings.sql) · [Rank thresholds](../src/lib/ranks.ts) · [Rank badge](../src/components/RankBadge.tsx)
+
+After applying the migrations to a local Supabase database, run `psql -h 127.0.0.1 -p 54322 -U postgres -d postgres -v ON_ERROR_STOP=1 -f tests/db/player_ratings.sql` to check signup, caller-scoped reads, write restrictions and isolation from learning rewards. A PostgreSQL 17.12 upgrade test with Supabase schema and role fixtures verified that a signup overlapping the migration received its rating and that the existing balance and ledger entry stayed intact. [Player ratings integration test](../tests/db/player_ratings.sql)
+
 ### Phase sequence
 
 | Phase | Scope and verification checkpoint |

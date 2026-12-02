@@ -101,7 +101,7 @@ export default function StatsTab() {
     try {
       await updatePointSetting(key, safeValue);
     } catch (saveError) {
-      setError(saveError instanceof Error ? saveError.message : 'Unable to save point setting.');
+      setError(saveError instanceof Error ? saveError.message : translate('en', 'ui.savePoints'));
     } finally {
       setSavingKey('');
     }

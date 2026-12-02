@@ -24,6 +24,7 @@ const mocks = vi.hoisted(() => ({
   answers: [] as Array<{ user_id: string; question_id: string; selected_choice_id: string | null; is_correct: boolean }>,
   balance: 100,
   questionCount: 1,
+  getRank: vi.fn(),
   rankings: [
     { ranking_position: 1, user_id: 'alice', name: 'Alice', win_count: 4, correct_answer_count: 100 },
     { ranking_position: 2, user_id: 'me', name: 'Me', win_count: 3, correct_answer_count: 120 },
@@ -75,7 +76,7 @@ vi.mock('../../src/lib/supabase', () => ({
     },
     channel: mocks.channel,
     removeChannel: vi.fn(),
-    rpc: mocks.rpc,
+    rpc: (name: string, args?: unknown) => name === 'get_player_rating' ? { maybeSingle: mocks.getRank } : mocks.rpc(name, args),
   },
 }));
 
@@ -160,6 +161,7 @@ beforeEach(() => {
     return channel;
   });
   mocks.rpc.mockResolvedValue({ data: mocks.rankings, error: null });
+  mocks.getRank.mockResolvedValue({ data: { rating: 1000, placement_matches_completed: 0 }, error: null });
   mocks.submit.mockImplementation(async (_room, question, choice) => {
     mocks.answers.push({ user_id: 'me', question_id: question, selected_choice_id: choice, is_correct: choice === 'a1' });
     return { ...mocks.room };
@@ -222,6 +224,34 @@ it('plays and replays a hard training battle at zero balance without online batt
 
 // ---------------------------------------------------------------- Lobby
 
+it('shows the server rating and placement progress without substituting the coin balance', async () => {
+  mocks.balance = 0;
+  await renderLobby();
+
+  expect(screen.getByText('Rank Points')).toBeTruthy();
+  expect(screen.getByText('1,000 RP')).toBeTruthy();
+  expect(screen.getByText('Unranked')).toBeTruthy();
+  expect(screen.getByText('0/5 placement matches')).toBeTruthy();
+});
+
+it('shows the earned badge once placement is complete', async () => {
+  mocks.getRank.mockResolvedValue({ data: { rating: 1400, placement_matches_completed: 5 }, error: null });
+  await renderLobby();
+
+  expect(screen.getByText('1,400 RP')).toBeTruthy();
+  expect(screen.getByText('Diamond')).toBeTruthy();
+  expect(screen.queryByText(/placement matches/)).toBeNull();
+});
+
+it('keeps the lobby available when the rating endpoint is unavailable', async () => {
+  mocks.getRank.mockResolvedValue({ data: null, error: { message: 'Rating endpoint unavailable' } });
+  await renderLobby();
+
+  expect(screen.getByText('Rank Points are unavailable.')).toBeTruthy();
+  expect(screen.queryByText('1,000 RP')).toBeNull();
+  expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Training Battle' }).disabled).toBe(false);
+});
+
 it('shows rankings ordered by wins with battle correct answers as the tiebreak statistic', async () => {
   await renderLobby();
 
@@ -254,13 +284,13 @@ describe('lobby dialogs', () => {
     fireEvent.click(screen.getByRole('button', { name: /Find match/ }));
     await settle();
     expect(mocks.findMatch).toHaveBeenCalledWith(50, 5, 30);
-    expect(screen.getByText('50 points will be locked only after a match is found.')).toBeTruthy();
+    expect(screen.getByText('50 MC will be locked only after a match is found.')).toBeTruthy();
     await tick(3);
     expect(mocks.findMatch).toHaveBeenNthCalledWith(2, 50, 5, 30);
     expect(mocks.create).not.toHaveBeenCalled();
   });
 
-  it('blocks random match when the balance is below 50 points', async () => {
+  it('blocks random match when the balance is below 50 MC', async () => {
     mocks.balance = 25;
     await renderLobby();
     const button = screen.getByRole<HTMLButtonElement>('button', { name: /Find match/ });
@@ -370,9 +400,9 @@ it('sends the chosen question count and time when creating a room', async () => 
 
 it('creates a room with the custom wager', async () => {
   const dialog = await openCreateRoom();
-  fireEvent.change(within(dialog).getByLabelText('Wager points'), { target: { value: '75' } });
+  fireEvent.change(within(dialog).getByLabelText('Wager (MC)'), { target: { value: '75' } });
   const button = within(dialog).getByRole('button', { name: /Create Room/ });
-  expect(button.textContent).toContain('(75 Points)');
+  expect(button.textContent).toContain('(75 MC)');
   fireEvent.click(button);
   await flush();
   expect(mocks.create).toHaveBeenCalledWith(75, 5, 30);
@@ -381,8 +411,8 @@ it('creates a room with the custom wager', async () => {
 it('rejects room creation when the balance is below the selected wager', async () => {
   mocks.balance = 25;
   const dialog = await openCreateRoom();
-  fireEvent.change(within(dialog).getByLabelText('Wager points'), { target: { value: '75' } });
-  expect(within(dialog).getByText('Insufficient points')).toBeTruthy();
+  fireEvent.change(within(dialog).getByLabelText('Wager (MC)'), { target: { value: '75' } });
+  expect(within(dialog).getByText('Insufficient Manabi Coins')).toBeTruthy();
   expect((within(dialog).getByRole('button', { name: /Create Room/ }) as HTMLButtonElement).disabled).toBe(true);
 });
 
@@ -565,10 +595,10 @@ it.each(['creator', 'opponent'])('uses the room time limit for the %s', async ro
 // ---------------------------------------------------------------- Result
 
 it.each([
-  ['win', 'me', 'Added', '+100', 'Deducted'],
-  ['loss', 'them', 'Deducted', '-50', 'Added'],
-  ['draw', null, 'Added', '+50', 'Deducted'],
-])('shows battle point changes for a %s', async (_label, winnerId, label, value, absentLabel) => {
+  ['win', 'me', 'Added', '+100 MC', 'Deducted'],
+  ['loss', 'them', 'Deducted', '-50 MC', 'Added'],
+  ['draw', null, 'Added', '+50 MC', 'Deducted'],
+])('shows battle coin changes for a %s', async (_label, winnerId, label, value, absentLabel) => {
   mocks.room.status = 'completed';
   mocks.room.wager_points = 50;
   mocks.room.winner_id = winnerId;
