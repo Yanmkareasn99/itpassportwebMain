@@ -69,7 +69,7 @@ stateDiagram-v2
     PrivateRoomWaiting --> Expired: Waiting deadline passes
     Ready --> PrivateRoomWaiting: Private settings change or guest leaves
     Ready --> Countdown: Server schedules start
-    Ready --> Cancelled: Private host closes before start
+    Ready --> Cancelled: Private host closes or server cancels
     Lobby --> Countdown: Start training locally
     Countdown --> Active: Start time reached
     Countdown --> Reconnecting: Participant goes offline after activation
@@ -131,6 +131,14 @@ The lifecycle integration test uses three accounts and rolls back its fixtures. 
 `profile_points` and `point_ledger` continue to hold Manabi Coin balances and transactions under their original database names. The interface uses MC for balances, study rewards and legacy wagers. Rank Points live in `battle_v3.player_ratings`. The migration initializes existing accounts at 1000 RP and adds a signup trigger for new accounts. The lobby reads the signed-in player's rating and placement count via `get_player_rating()` and derives the badge at display time. A player remains Unranked until five placements. Elo and ranked settlement in Phase 3 will define how valid ranked outcomes advance these counters. [Ratings migration](../supabase/migrations/20261202001000_add_player_ratings.sql) · [Rank thresholds](../src/lib/ranks.ts) · [Rank badge](../src/components/RankBadge.tsx)
 
 After applying the migrations to a local Supabase database, run `psql -h 127.0.0.1 -p 54322 -U postgres -d postgres -v ON_ERROR_STOP=1 -f tests/db/player_ratings.sql` to check signup, caller-scoped reads, write restrictions and isolation from learning rewards. A PostgreSQL 17.12 upgrade test with Supabase schema and role fixtures verified that a signup overlapping the migration received its rating and that the existing balance and ledger entry stayed intact. [Player ratings integration test](../tests/db/player_ratings.sql)
+
+### Phase 3 implementation
+
+When a ranked room enters `awaiting_acceptance`, PostgreSQL saves both ratings, their expected scores, the K-factor, the Elo version, and the creator's potential win, draw and loss deltas. The other player's potential deltas are their exact opposites. Version 1 defaults to K = 32 and rounds the final transfer to the nearest integer, with exact half-integers rounding away from zero. For 1400 RP against 1200 RP, the stronger player's deltas are +8 for a win, −8 for a draw and −24 for a loss. [Elo migration](../supabase/migrations/20261202002000_add_ranked_elo.sql) · [TypeScript calculation](../src/lib/elo.ts)
+
+Both players reserve a ranked slot during offer creation. The slot's user key prevents overlaps across either seat in a match. For a completed match, the database checks the winner against the scores before applying the snapshotted deltas to the locked current ratings. Finalization updates the ranked counters and adds one history row per player in the same transaction. A forfeit affects the rating and outcome counters without advancing placement. Expired and cancelled matches free their slots. Account deletion cancels an unfinished ranked match and preserves the other player's rated history with the deleted opponent's reference cleared.
+
+Run `psql -h 127.0.0.1 -p 54322 -U postgres -d postgres -v ON_ERROR_STOP=1 -f tests/db/ranked_elo.sql` against a local Supabase database to verify the Elo outcomes, snapshot isolation, rating history, and rollback on settlement failure. In isolated PostgreSQL 17.12, the SQL and TypeScript calculations agreed on 78,072 tested outcomes, and competing database sessions confirmed single admission and single settlement. [Ranked Elo integration test](../tests/db/ranked_elo.sql) · [Elo unit tests](../tests/lib/elo.test.ts)
 
 ### Phase sequence
 

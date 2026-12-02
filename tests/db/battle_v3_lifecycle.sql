@@ -137,7 +137,7 @@ BEGIN
   UPDATE public.battle_rooms SET v3_state = 'round_results' WHERE id = ranked_id;
   UPDATE public.battle_rooms SET v3_state = 'active' WHERE id = ranked_id;
   UPDATE public.battle_rooms SET v3_state = 'round_results' WHERE id = ranked_id;
-  UPDATE public.battle_rooms SET v3_state = 'completed', winner_id = guest_id WHERE id = ranked_id;
+  UPDATE public.battle_rooms SET v3_state = 'completed', winner_id = guest_id, opponent_score = 1 WHERE id = ranked_id;
   PERFORM pg_temp.assert_true((SELECT completed_at IS NOT NULL FROM public.battle_rooms WHERE id = ranked_id),
     'completion stamps the terminal date even after new admissions close');
   PERFORM pg_temp.expect_error(format('UPDATE public.battle_rooms SET v3_state = ''completed'' WHERE id = %L', ranked_id), '55000');
