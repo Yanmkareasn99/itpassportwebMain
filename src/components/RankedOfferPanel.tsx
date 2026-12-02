@@ -36,15 +36,11 @@ function OfferPlayer({ player, fallback, language }: { player: RankedOfferPlayer
 }
 
 export default function RankedOfferPanel() {
-  const { language } = useLanguage();
   const [offer, setOffer] = useState<RankedMatchOffer | null>(null);
   const [responding, setResponding] = useState(false);
   const [error, setError] = useState(false);
-  const [seconds, setSeconds] = useState(0);
   const matchId = offer?.match_id;
   const terminal = Boolean(offer && terminalStates.has(offer.state));
-  const expiresAt = offer?.state === 'awaiting_acceptance' ? offer.expires_at : undefined;
-  const serverTime = offer?.server_time;
 
   useEffect(() => {
     if (terminal || responding) return;
@@ -69,15 +65,6 @@ export default function RankedOfferPanel() {
     return () => { current = false; window.clearInterval(poll); };
   }, [matchId, responding, terminal]);
 
-  useEffect(() => {
-    if (!expiresAt || !serverTime) return;
-    const localDeadline = performance.now() + Date.parse(expiresAt) - Date.parse(serverTime);
-    const update = () => setSeconds(Math.max(0, Math.ceil((localDeadline - performance.now()) / 1000)));
-    update();
-    const timer = window.setInterval(update, 250);
-    return () => window.clearInterval(timer);
-  }, [expiresAt, serverTime]);
-
   if (!offer) return null;
 
   async function respond(accept: boolean) {
@@ -92,6 +79,29 @@ export default function RankedOfferPanel() {
       setResponding(false);
     }
   }
+
+  return <RankedOfferDetails offer={offer} responding={responding} error={error} onResponse={respond} />;
+}
+
+export function RankedOfferDetails({ offer, responding, error, onResponse }: {
+  offer: RankedMatchOffer;
+  responding: boolean;
+  error: boolean;
+  onResponse: (accept: boolean) => void;
+}) {
+  const { language } = useLanguage();
+  const [seconds, setSeconds] = useState(0);
+  const expiresAt = offer.state === 'awaiting_acceptance' ? offer.expires_at : undefined;
+  const serverTime = offer.server_time;
+
+  useEffect(() => {
+    if (!expiresAt) return;
+    const localDeadline = performance.now() + Date.parse(expiresAt) - Date.parse(serverTime);
+    const update = () => setSeconds(Math.max(0, Math.ceil((localDeadline - performance.now()) / 1000)));
+    update();
+    const timer = window.setInterval(update, 250);
+    return () => window.clearInterval(timer);
+  }, [expiresAt, serverTime]);
 
   const frame = 'space-y-4 rounded-3xl bg-white p-4 text-indigo-950 ring-1 ring-indigo-100 sm:p-5 dark:bg-[#0f1530] dark:text-white dark:ring-indigo-400/20';
 
@@ -144,10 +154,10 @@ export default function RankedOfferPanel() {
       <p role="status" className="text-xs">{translate(language, offer.opponent_accepted ? 'rankedOffer.opponentAccepted' : 'rankedOffer.waitingForOpponent')}</p>
       {error && <p role="alert" className="text-sm text-rose-700 dark:text-rose-300">{translate(language, 'rankedOffer.responseError')}</p>}
       <div className="flex flex-wrap justify-end gap-2">
-        <button type="button" className={`${button} bg-indigo-50 dark:bg-indigo-900`} onClick={() => void respond(false)} disabled={responding || seconds === 0}>
+        <button type="button" className={`${button} bg-indigo-50 dark:bg-indigo-900`} onClick={() => onResponse(false)} disabled={responding || seconds === 0}>
           {translate(language, 'rankedOffer.decline')}
         </button>
-        <button type="button" className={`${button} bg-indigo-600 text-white`} onClick={() => void respond(true)} disabled={responding || offer.you_accepted || seconds === 0}>
+        <button type="button" className={`${button} bg-indigo-600 text-white`} onClick={() => onResponse(true)} disabled={responding || offer.you_accepted || seconds === 0}>
           {translate(language, offer.you_accepted ? 'rankedOffer.accepted' : 'rankedOffer.accept')}
         </button>
       </div>

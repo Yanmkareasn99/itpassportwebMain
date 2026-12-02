@@ -3,6 +3,7 @@ import { beforeEach, afterEach, describe, expect, it, vi } from 'vitest';
 import BattlePage from '../../src/pages/BattlePage';
 import { invalidatePracticeQuestionCache } from '../../src/lib/practice';
 import { PRACTICE_PROGRESS_CHANGED_EVENT } from '../../src/lib/practiceProgressEvents';
+import type { RankedMatchOffer } from '../../src/lib/rankedOffers';
 
 const mocks = vi.hoisted(() => ({
   room: {
@@ -29,7 +30,7 @@ const mocks = vi.hoisted(() => ({
     { ranking_position: 1, user_id: 'alice', name: 'Alice', win_count: 4, correct_answer_count: 100 },
     { ranking_position: 2, user_id: 'me', name: 'Me', win_count: 3, correct_answer_count: 120 },
   ],
-  create: vi.fn(), findMatch: vi.fn(), cancelMatch: vi.fn(), join: vi.fn(), cancel: vi.fn(), expire: vi.fn(), expireAbandoned: vi.fn(), leave: vi.fn(), rejoin: vi.fn(), abandon: vi.fn(), submit: vi.fn(), complete: vi.fn(), channel: vi.fn(), rpc: vi.fn(),
+  create: vi.fn(), getMatchmaking: vi.fn(), findMatch: vi.fn(), cancelMatch: vi.fn(), respond: vi.fn(), join: vi.fn(), cancel: vi.fn(), expire: vi.fn(), expireAbandoned: vi.fn(), leave: vi.fn(), rejoin: vi.fn(), abandon: vi.fn(), submit: vi.fn(), complete: vi.fn(), channel: vi.fn(), rpc: vi.fn(),
 }));
 vi.mock('../../src/contexts/AuthContext', () => {
   const auth = { profile: { id: 'me', name: 'Me' } };
@@ -41,8 +42,6 @@ vi.mock('../../src/components/QuestionMedia', () => ({ QuestionImage: () => null
 vi.mock('../../src/lib/points', () => ({
   getPointBalance: async () => ({ balance: mocks.balance }),
   createOnlineBattleRoom: mocks.create, joinOnlineBattleRoom: mocks.join, cancelOnlineBattleRoom: mocks.cancel,
-  findOnlineBattleMatch: mocks.findMatch,
-  cancelOnlineBattleMatchmaking: mocks.cancelMatch,
   expireStaleBattleRooms: mocks.expire,
   expireAbandonedBattleRooms: mocks.expireAbandoned,
   BATTLE_ROOM_TIMEOUT_MINUTES: 15,
@@ -78,7 +77,10 @@ vi.mock('../../src/lib/supabase', () => ({
     removeChannel: vi.fn(),
     rpc: (name: string, args?: unknown) => {
       if (name === 'get_player_rating') return { maybeSingle: mocks.getRank };
-      if (name === 'get_ranked_match_offer') return Promise.resolve({ data: null, error: null });
+      if (name === 'get_ranked_matchmaking') return mocks.getMatchmaking(name, args);
+      if (name === 'find_ranked_match') return mocks.findMatch(name, args);
+      if (name === 'cancel_ranked_matchmaking') return mocks.cancelMatch(name, args);
+      if (name === 'respond_to_ranked_offer') return mocks.respond(name, args);
       return mocks.rpc(name, args);
     },
   },
@@ -94,6 +96,27 @@ async function tick(seconds: number) {
 async function renderLobby() {
   render(<BattlePage currentPage="battle" onNavigate={() => {}} />);
   await settle();
+}
+
+function searching(elapsed = 0, range = 100) {
+  return { status: 'searching', search_id: 'search-1', elapsed_seconds: elapsed, rating_range: range,
+    rating: 1000, placements: 0, heartbeat_seconds: 5 };
+}
+
+function rankedOffer(overrides: Partial<RankedMatchOffer> = {}): RankedMatchOffer {
+  return {
+    match_id: 'ranked-room', state: 'awaiting_acceptance',
+    server_time: new Date().toISOString(), expires_at: new Date(Date.now() + 10_000).toISOString(),
+    cancellation_reason: null, reduced: false, you_accepted: false, opponent_accepted: false,
+    player: { name: 'Me', avatar_url: null, rating: 1000, placements: 0 },
+    opponent: { name: 'Rival', avatar_url: null, rating: 1010, placements: 2 },
+    win: { rp: 16, mc: 50 }, loss: { rp: -16, mc: -50 }, draw: { rp: 0, mc: 0 },
+    net_mc: null, net_rp: null, outcome: null, ...overrides,
+  };
+}
+
+function offerStatus(offer = rankedOffer()) {
+  return { status: offer.state === 'active' ? 'active' : 'offer', search_id: 'search-1', heartbeat_seconds: 5, offer };
 }
 
 // "1 vs 1 Battle" tile -> create-room dialog. Waits for the balance to load first,
@@ -171,8 +194,9 @@ beforeEach(() => {
     return { ...mocks.room };
   });
   mocks.create.mockImplementation(async (wager: number) => ({ ...mocks.room, wager_points: wager }));
-  mocks.findMatch.mockResolvedValue(null);
-  mocks.cancelMatch.mockResolvedValue(null);
+  mocks.getMatchmaking.mockResolvedValue({ data: { status: 'idle' }, error: null });
+  mocks.findMatch.mockResolvedValue({ data: searching(), error: null });
+  mocks.cancelMatch.mockResolvedValue({ data: { status: 'idle' }, error: null });
   mocks.join.mockImplementation(async () => {
     mocks.room.opponent_id = 'me';
     mocks.room.status = 'active';
@@ -283,75 +307,129 @@ describe('lobby dialogs', () => {
     expect(within(dialog).getByLabelText('Question count (1-20)')).toBeTruthy();
   });
 
-  it('queues without locking the wager when no players are waiting', async () => {
+
+  it('queues with one click at zero MC and sends only a search identifier on heartbeat', async () => {
+    mocks.balance = 0;
     await renderLobby();
-    fireEvent.click(screen.getByRole('button', { name: /Find match/ }));
+    fireEvent.click(screen.getByRole('button', { name: 'Find Match' }));
     await settle();
-    expect(mocks.findMatch).toHaveBeenCalledWith(50, 5, 30);
-    expect(screen.getByText('50 MC will be locked only after a match is found.')).toBeTruthy();
-    await tick(3);
-    expect(mocks.findMatch).toHaveBeenNthCalledWith(2, 50, 5, 30);
+    expect(mocks.findMatch).toHaveBeenCalledWith('find_ranked_match', undefined);
+    expect(screen.getByText('Rating range ±100 RP')).toBeTruthy();
+    expect(screen.getByText('1,000 RP')).toBeTruthy();
+
+    mocks.findMatch.mockResolvedValue({ data: searching(5), error: null });
+    await tick(5);
+    expect(mocks.findMatch).toHaveBeenNthCalledWith(2, 'find_ranked_match', { search_id: 'search-1' });
+    expect(screen.getByText('Elapsed 5s')).toBeTruthy();
     expect(mocks.create).not.toHaveBeenCalled();
   });
 
-  it('blocks random match when the balance is below 50 MC', async () => {
-    mocks.balance = 25;
+  it('offers choices at 60 seconds and keeps searching without substituting a bot', async () => {
     await renderLobby();
-    const button = screen.getByRole<HTMLButtonElement>('button', { name: /Find match/ });
-    expect(button.disabled).toBe(true);
-    fireEvent.click(button);
+    mocks.findMatch.mockResolvedValue({ data: searching(55, 400), error: null });
+    fireEvent.click(screen.getByRole('button', { name: 'Find Match' }));
     await settle();
-    expect(mocks.findMatch).not.toHaveBeenCalled();
+    expect(screen.queryByRole('button', { name: 'Continue searching' })).toBeNull();
+    mocks.findMatch.mockResolvedValue({ data: searching(60, 400), error: null });
+    await tick(5);
+    expect(screen.getByRole('button', { name: 'Play training battle' })).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Cancel search' })).toBeTruthy();
+    expect(screen.getByText('Rating range ±400 RP')).toBeTruthy();
+    expect(screen.queryByText('Test question')).toBeNull();
+    expect(mocks.cancelMatch).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('button', { name: 'Continue searching' }));
+    await tick(5);
+    expect(mocks.findMatch).toHaveBeenCalledTimes(3);
+    expect(screen.queryByRole('button', { name: 'Continue searching' })).toBeNull();
+    expect(screen.getByText('Searching for a ranked opponent')).toBeTruthy();
   });
 
-  it('starts after the server atomically returns a random match', async () => {
-    mocks.room.id = 'matched-room';
-    mocks.room.creator_id = 'them';
-    mocks.room.opponent_id = 'me';
-    mocks.room.status = 'active';
-    mocks.findMatch.mockResolvedValueOnce({ ...mocks.room });
+  it('waits for the server to cancel ranked search before entering training', async () => {
+    mocks.questionCount = 5;
+    mocks.findMatch.mockResolvedValue({ data: searching(60, 400), error: null });
+    let finishCancel!: (value: { data: { status: string }; error: null }) => void;
+    mocks.cancelMatch.mockReturnValueOnce(new Promise(resolve => { finishCancel = resolve; }));
     await renderLobby();
-    fireEvent.click(screen.getByRole('button', { name: /Find match/ }));
+    fireEvent.click(screen.getByRole('button', { name: 'Find Match' }));
     await settle();
-    expect(mocks.findMatch).toHaveBeenCalledWith(50, 5, 30);
-    expect(mocks.join).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('button', { name: 'Play training battle' }));
+    await settle();
+    expect(mocks.cancelMatch).toHaveBeenCalledWith('cancel_ranked_matchmaking', { search_id: 'search-1' });
+    expect(screen.queryByText('Test question')).toBeNull();
+
+    await act(async () => { finishCancel({ data: { status: 'idle' }, error: null }); });
+    await settle();
     expect(screen.getByText('Test question')).toBeTruthy();
+    expect(mocks.create).not.toHaveBeenCalled();
+    expect(mocks.respond).not.toHaveBeenCalled();
   });
 
-  it('shows a matchmaking API error after polling returns to the lobby', async () => {
+  it('keeps an already committed match when training races queue cancellation', async () => {
+    mocks.questionCount = 5;
+    mocks.findMatch.mockResolvedValue({ data: searching(60, 400), error: null });
+    mocks.cancelMatch.mockResolvedValueOnce({ data: offerStatus(rankedOffer({ state: 'active' })), error: null });
     await renderLobby();
-    fireEvent.click(screen.getByRole('button', { name: /Find match/ }));
+    fireEvent.click(screen.getByRole('button', { name: 'Find Match' }));
     await settle();
-    mocks.findMatch.mockRejectedValueOnce({ message: 'Matchmaking connection lost' });
-    await tick(3);
+    fireEvent.click(screen.getByRole('button', { name: 'Play training battle' }));
     await settle();
-    expect(screen.getByRole('alert').textContent).toContain('Matchmaking connection lost');
-    expect(screen.getByRole('button', { name: /Find match/ })).toBeTruthy();
+    expect(screen.getByText('Match accepted')).toBeTruthy();
+    expect(screen.queryByText('Test question')).toBeNull();
   });
 
-  it('cancels a pending random-player search without a refund', async () => {
+  it('shows the offer, waits for both players, and confirms the committed match', async () => {
+    mocks.findMatch.mockResolvedValue({ data: offerStatus(), error: null });
+    mocks.respond.mockResolvedValueOnce({ data: rankedOffer({ you_accepted: true }), error: null });
     await renderLobby();
-    fireEvent.click(screen.getByRole('button', { name: /Find match/ }));
+    fireEvent.click(screen.getByRole('button', { name: 'Find Match' }));
+    await settle();
+    expect(screen.getByText('Ranked match found')).toBeTruthy();
+    expect(screen.getByText('Rival')).toBeTruthy();
+    expect(screen.getByRole('timer').textContent).toBe('10s to respond');
+    fireEvent.click(screen.getByRole('button', { name: 'Accept' }));
+    await settle();
+    expect(mocks.respond).toHaveBeenCalledWith('respond_to_ranked_offer', { target_room_id: 'ranked-room', accept_offer: true });
+    expect(screen.getByText('Waiting for your opponent to accept.')).toBeTruthy();
+
+    mocks.findMatch.mockResolvedValue({ data: offerStatus(rankedOffer({ state: 'active', you_accepted: true, opponent_accepted: true })), error: null });
+    await tick(1);
+    expect(screen.getByText('Match accepted')).toBeTruthy();
+    expect(mocks.join).not.toHaveBeenCalled();
+  });
+
+  it('returns an accepting player to their existing search when the other player times out', async () => {
+    mocks.getMatchmaking.mockResolvedValueOnce({ data: offerStatus(rankedOffer({ you_accepted: true })), error: null });
+    mocks.findMatch.mockResolvedValue({ data: searching(12, 200), error: null });
+    await renderLobby();
+    expect(screen.getByText('Rival')).toBeTruthy();
+    await tick(1);
+    expect(screen.getByText('The offer ended. Your search is continuing with your original queue time.')).toBeTruthy();
+    expect(screen.getByText('Rating range ±200 RP')).toBeTruthy();
+  });
+
+  it('shows a temporary connection error while retaining the current search', async () => {
+    await renderLobby();
+    fireEvent.click(screen.getByRole('button', { name: 'Find Match' }));
+    await settle();
+    mocks.findMatch.mockResolvedValueOnce({ data: null, error: { message: 'Matchmaking connection lost' } });
+    await tick(5);
+    expect(screen.getByRole('alert').textContent).toContain('Matchmaking could not connect');
+    expect(screen.getByRole('button', { name: 'Cancel search' })).toBeTruthy();
+    await tick(5);
+    expect(screen.queryByRole('alert')).toBeNull();
+  });
+
+  it('cancels an unassigned search with no wager refund', async () => {
+    await renderLobby();
+    fireEvent.click(screen.getByRole('button', { name: 'Find Match' }));
     await settle();
     fireEvent.click(screen.getByRole('button', { name: 'Cancel search' }));
     await settle();
-    expect(mocks.cancelMatch).toHaveBeenCalledTimes(1);
+    expect(mocks.cancelMatch).toHaveBeenCalledWith('cancel_ranked_matchmaking', { search_id: 'search-1' });
     expect(mocks.cancel).not.toHaveBeenCalled();
     expect(screen.getByText('Battle Rankings')).toBeTruthy();
   });
 
-  it('starts a match that committed at the same moment search was cancelled', async () => {
-    await renderLobby();
-    fireEvent.click(screen.getByRole('button', { name: /Find match/ }));
-    await settle();
-    mocks.room.creator_id = 'them';
-    mocks.room.opponent_id = 'me';
-    mocks.room.status = 'active';
-    mocks.cancelMatch.mockResolvedValueOnce({ ...mocks.room });
-    fireEvent.click(screen.getByRole('button', { name: 'Cancel search' }));
-    await settle();
-    expect(screen.getByText('Test question')).toBeTruthy();
-  });
 
   it('opens the room-code dialog from the Join tile', async () => {
     await renderLobby();
