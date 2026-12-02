@@ -69,7 +69,7 @@ stateDiagram-v2
     PrivateRoomWaiting --> Expired: Waiting deadline passes
     Ready --> PrivateRoomWaiting: Private settings change or guest leaves
     Ready --> Countdown: Server schedules start
-    Ready --> Cancelled: Private host closes before start
+    Ready --> Cancelled: Private host closes or server cancels
     Lobby --> Countdown: Start training locally
     Countdown --> Active: Start time reached
     Countdown --> Reconnecting: Participant goes offline after activation
@@ -118,6 +118,50 @@ Ranked settlement locks the match, checks whether its result is already stored, 
 
 Each phase is reviewed, tested, and committed on the feature branch before asking whether to continue. Phase 1 establishes the mode/state architecture and server enforcement behind the disabled flag. Later phases supply the production behavior those states depend on. The existing player-facing flow stays available during development.
 
+### Phase 1 implementation
+
+The V3 migration adds `v3_mode` and `v3_state` to `battle_rooms`. V3 rooms use `status = 'v3'` as a discriminator, leaving `waiting`, `active`, and `completed` available to legacy callers. A constraint keeps legacy wager, question, and abandonment fields empty for V3 rooms. A database trigger gates admissions and validates state changes under the row lock. It writes the terminal timestamp and rejects subsequent state transitions, including repeated finalization. `get_battle_v3_state` returns a limited snapshot for the two participants. New online admissions are disabled by default. Skill-based offers and private invitations are introduced in Phases 6 and 7. [Lifecycle migration](../supabase/migrations/20261202000000_add_battle_v3_lifecycle.sql)
+
+Training is playable from the lobby at any balance. The difficulty selection controls the local computer opponent, and replays stay in training. Training results are local and no online battle writes are issued. Phase 8 adds opponent response timing and review. [Battle page](../src/pages/BattlePage.tsx) · [Battle test](../tests/pages/BattlePage.test.tsx)
+
+The lifecycle integration test uses three accounts and rolls back its fixtures. Run it with `psql -h 127.0.0.1 -p 54322 -U postgres -d postgres -v ON_ERROR_STOP=1 -f tests/db/battle_v3_lifecycle.sql` after applying migrations to a local Supabase database. Phase 1 was verified on PostgreSQL 17.12 with local Supabase role and schema fixtures. The migration preserved a pending legacy room and its wager across upgrade. Two database connections attempting to finalize the same V3 room produced one terminal result. [Lifecycle integration test](../tests/db/battle_v3_lifecycle.sql)
+
+### Phase 2 implementation
+
+`profile_points` and `point_ledger` continue to hold Manabi Coin balances and transactions under their original database names. The interface uses MC for balances, study rewards and legacy wagers. Rank Points live in `battle_v3.player_ratings`. The migration initializes existing accounts at 1000 RP and adds a signup trigger for new accounts. The lobby reads the signed-in player's rating and placement count via `get_player_rating()` and derives the badge at display time. A player remains Unranked until five placements. Elo and ranked settlement in Phase 3 will define how valid ranked outcomes advance these counters. [Ratings migration](../supabase/migrations/20261202001000_add_player_ratings.sql) · [Rank thresholds](../src/lib/ranks.ts) · [Rank badge](../src/components/RankBadge.tsx)
+
+After applying the migrations to a local Supabase database, run `psql -h 127.0.0.1 -p 54322 -U postgres -d postgres -v ON_ERROR_STOP=1 -f tests/db/player_ratings.sql` to check signup, caller-scoped reads, write restrictions and isolation from learning rewards. A PostgreSQL 17.12 upgrade test with Supabase schema and role fixtures verified that a signup overlapping the migration received its rating and that the existing balance and ledger entry stayed intact. [Player ratings integration test](../tests/db/player_ratings.sql)
+
+### Phase 3 implementation
+
+When a ranked room enters `awaiting_acceptance`, PostgreSQL saves both ratings, their expected scores, the K-factor, the Elo version, and the creator's potential win, draw and loss deltas. The other player's potential deltas are their exact opposites. Version 1 defaults to K = 32 and rounds the final transfer to the nearest integer, with exact half-integers rounding away from zero. For 1400 RP against 1200 RP, the stronger player's deltas are +8 for a win, −8 for a draw and −24 for a loss. [Elo migration](../supabase/migrations/20261202002000_add_ranked_elo.sql) · [TypeScript calculation](../src/lib/elo.ts)
+
+Both players reserve a ranked slot during offer creation. The slot's user key prevents overlaps across either seat in a match. For a completed match, the database checks the winner against the scores before applying the snapshotted deltas to the locked current ratings. Finalization updates the ranked counters and adds one history row per player in the same transaction. A forfeit affects the rating and outcome counters without advancing placement. Expired and cancelled matches free their slots. Account deletion cancels an unfinished ranked match and preserves the other player's rated history with the deleted opponent's reference cleared.
+
+Run `psql -h 127.0.0.1 -p 54322 -U postgres -d postgres -v ON_ERROR_STOP=1 -f tests/db/ranked_elo.sql` against a local Supabase database to verify the Elo outcomes, snapshot isolation, rating history, and rollback on settlement failure. In isolated PostgreSQL 17.12, the SQL and TypeScript calculations agreed on 78,072 tested outcomes, and competing database sessions confirmed single admission and single settlement. [Ranked Elo integration test](../tests/db/ranked_elo.sql) · [Elo unit tests](../tests/lib/elo.test.ts)
+
+### Phase 4 implementation
+
+The ranked base wager starts at 50 MC and is editable in the existing admin coin settings. Offer creation calculates both original transfers from the Elo expectation. PostgreSQL uses the limiting balance as an exact fraction to floor both effective transfers. For 1400 RP versus 1200 RP, the original transfers are 24 MC if the higher-rated player wins and 76 MC if the lower-rated player wins. Under the same ratings, 0 MC on either side with a positive potential loss reduces both transfers to 0 MC. [Escrow migration](../supabase/migrations/20261202003000_add_ranked_wager_escrow.sql)
+
+The Battle lobby fetches the participant-scoped offer. It shows the two players, their rank badges and RP, the remaining acceptance time, and the RP and MC outcomes. Only the second acceptance can reserve funds. The server rechecks the frozen ratings and both balances under locks. If a player can no longer agree to the saved terms, the server cancels the offer and stores requeue requests for the Phase 6 matchmaking queue. A reduced offer keeps the saved transfers when balances increase. [Ranked offer panel](../src/components/RankedOfferPanel.tsx)
+
+An accepted match reserves each player's maximum loss in the existing wallet. The same database transaction settles ratings, releases escrow, and writes a ledger record for each deduction, refund, or transfer. Results display the net coin change. Wallet and ledger balances were widened to `bigint` because a funded winner can receive a legitimate transfer beyond the old integer wallet limit. Individual ledger deltas remain integers. [Wallet migration](../supabase/migrations/20261202002500_widen_coin_wallet_values.sql)
+
+Run `psql -h 127.0.0.1 -p 54322 -U postgres -d postgres -v ON_ERROR_STOP=1 -f tests/db/ranked_wagers.sql` on a local Supabase database to verify pricing, zero balances, permissions, refunds, and atomic failure recovery. In isolated PostgreSQL 17.12, competing transactions confirmed single reservation and settlement, including a wallet spend that invalidated an offer during acceptance. The upgrade preserved existing ledger entries and exercised legacy login rewards and matchmaking above the original balance limit. The server flag controls admission. Phase 6 supplies new offers and consumes requeue requests. Phase 10 adds unattended recovery. [Ranked wager integration test](../tests/db/ranked_wagers.sql)
+
+### Phase 5 implementation
+
+The default daily login reward is 100 MC. The first correct answer to each canonical practice question pays 10 MC, and the first correct answer to each canonical mock exam question pays 15 MC. Incorrect answers earn 0 MC. The migration preserves existing wallets, ledger entries, and daily login overrides. Positive historical correct-answer entries count as claimed when their question can be identified. [Study rewards migration](../supabase/migrations/20261202004000_add_study_rewards.sql)
+
+The daily goal shares progress across practice and completed mock exams. It pays 50 MC for answering 10 distinct questions on a Tokyo calendar day, regardless of correctness. Each question can count again on a later day. Completing the goal on consecutive days pays another 300 MC on days 7, 14, 21, and so on. A missed day resets the streak. The home dashboard displays progress and the current streak. [Study dashboard](../src/pages/HomePage.tsx)
+
+The server grades practice answers and assigns and grades authenticated mock exams. Mock answers count on the Tokyo day of completion when received within the attempt deadline and its 15-second submission grace period. Late submissions remain available for review. Existing clients can still save legacy mock history. Only server-issued mock attempts can earn coins or goal progress. [Verified mock exam migration](../supabase/migrations/20261202005000_add_verified_mock_rewards.sql)
+
+Run `psql -h 127.0.0.1 -p 54322 -U postgres -d postgres -v ON_ERROR_STOP=1 -f tests/db/study_rewards.sql` on a local Supabase database. The isolated PostgreSQL 17.12 upgrade preserved an existing wallet and ledger entry exactly and prevented another payout for the paid question. Two independent authenticated sessions confirmed single payouts for practice, mock completion, the daily goal, and daily login under concurrent submission. [Study rewards integration test](../tests/db/study_rewards.sql)
+
+### Phase sequence
+
 | Phase | Scope and verification checkpoint |
 | --- | --- |
 | 0 | Audit, full baseline suite and this plan. |
@@ -128,7 +172,7 @@ Each phase is reviewed, tested, and committed on the feature branch before askin
 | 5 | Rebalance learning rewards and implement first-correct claims, completed exam validation, goals, and streaks. Check Tokyo date boundaries, legacy data, and concurrency. |
 | 6 | Implement one-click ranked queueing, rating windows, bilateral acceptance, requeueing and timeout choices. Exercise competing sessions and cancellation races. |
 | 7 | Add expiring host-only private codes, settings, readiness, and rematches. Test guest join races, scope and code invalidation. |
-| 8 | Implement standalone training with three configurable difficulties and post-match review. Check isolation from ranked and economy operations. |
+| 8 | Add realistic computer response delays and post-match review to standalone training. Verify the three difficulty levels and isolation from ranked and economy operations. |
 | 9 | Implement synchronized rounds, current-question payloads, deadlines and authoritative results. Check conflicting retries, future submissions, and delayed clients. |
 | 10 | Restore competitive sessions on reconnect and implement forfeit, abandonment, and unattended recovery. Test races between results, expiry, and recovery. |
 | 11 | Complete RLS, grants, RPC boundary reviews, indices, and atomic-settlement integration tests, including old-client compatibility. |

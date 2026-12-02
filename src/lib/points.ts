@@ -1,12 +1,13 @@
 import { supabase, isSupabaseEnabled } from './supabase';
+import { getTokyoStudyDate } from './studyRewards';
 import { BattleRoom, PointLedgerEntry, PointSetting, ProfilePoints } from '../types';
 
 export const DEFAULT_POINT_SETTINGS: Record<string, number> = {
   daily_login_points: 100,
-  practice_correct_points: 50,
-  practice_wrong_points: 10,
-  mock_correct_points: 50,
-  mock_wrong_points: 10,
+  practice_correct_points: 10,
+  practice_wrong_points: 0,
+  mock_correct_points: 15,
+  mock_wrong_points: 0,
 };
 
 export const BATTLE_ROOM_TIMEOUT_MINUTES = 15;
@@ -15,6 +16,7 @@ export const BATTLE_REJOIN_GRACE_SECONDS = 180;
 const LOCAL_POINTS_KEY = 'manabi-local-points';
 const LOCAL_DAILY_KEY = 'manabi-local-daily-points';
 const LOCAL_POINT_LEDGER_KEY = 'manabi-local-point-ledger';
+const LOCAL_STUDY_CLAIMS_KEY = 'manabi-local-study-claims';
 
 function readLocalNumber(key: string, fallback: number) {
   const value = Number(localStorage.getItem(key));
@@ -125,7 +127,7 @@ export async function getPointBalance(userId: string): Promise<ProfilePoints> {
 
 export async function claimDailyLoginPoints(userId: string): Promise<ProfilePoints> {
   if (!isSupabaseEnabled) {
-    const today = new Date().toISOString().slice(0, 10);
+    const today = getTokyoStudyDate();
     const dailyKey = localDailyKey(userId);
     const balanceKey = localBalanceKey(userId);
     if (localStorage.getItem(dailyKey) !== today) {
@@ -142,23 +144,40 @@ export async function claimDailyLoginPoints(userId: string): Promise<ProfilePoin
   return getPointBalance(userId);
 }
 
-export async function awardLocalAnswerPoints(userId: string, isCorrect: boolean, mode: 'practice' | 'mock') {
-  if (isSupabaseEnabled) return;
+function readLocalStudyClaims(userId: string): string[] {
+  try {
+    const claims: unknown = JSON.parse(localStorage.getItem(`${LOCAL_STUDY_CLAIMS_KEY}:${userId}`) ?? '[]');
+    return Array.isArray(claims) ? claims.filter((claim): claim is string => typeof claim === 'string') : [];
+  } catch {
+    return [];
+  }
+}
 
-  const key = mode === 'practice'
-    ? (isCorrect ? 'practice_correct_points' : 'practice_wrong_points')
-    : (isCorrect ? 'mock_correct_points' : 'mock_wrong_points');
+export function hasLocalStudyReward(userId: string, mode: 'practice' | 'mock', questionId: string) {
+  return readLocalStudyClaims(userId).includes(`${mode}:${questionId}`);
+}
+
+export function awardLocalAnswerPoints(userId: string, isCorrect: boolean, mode: 'practice' | 'mock', questionId: string) {
+  if (isSupabaseEnabled || !isCorrect) return 0;
+
+  const claims = readLocalStudyClaims(userId);
+  const claim = `${mode}:${questionId}`;
+  if (claims.includes(claim)) return 0;
+
+  const coins = DEFAULT_POINT_SETTINGS[`${mode}_correct_points`];
   const balanceKey = localBalanceKey(userId);
-  const nextBalance = readLocalNumber(balanceKey, 0) + DEFAULT_POINT_SETTINGS[key];
+  const nextBalance = readLocalNumber(balanceKey, 0) + coins;
   localStorage.setItem(balanceKey, String(nextBalance));
   cachePointBalance(userId, nextBalance);
+  localStorage.setItem(`${LOCAL_STUDY_CLAIMS_KEY}:${userId}`, JSON.stringify([...claims, claim]));
   addLocalPointHistory(
     userId,
-    DEFAULT_POINT_SETTINGS[key],
+    coins,
     mode === 'practice' ? 'practice_answer' : 'mock_answer',
     nextBalance,
-    { is_correct: isCorrect },
+    { is_correct: true, question_id: questionId },
   );
+  return coins;
 }
 
 export async function fetchPointSettings(): Promise<PointSetting[]> {

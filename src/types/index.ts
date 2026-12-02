@@ -65,6 +65,31 @@ export interface ExamSession {
   created_at: string;
 }
 
+export type BattleMode = 'ranked' | 'private' | 'training';
+
+export type OnlineBattleMode = Exclude<BattleMode, 'training'>;
+
+export type BattleRoomState =
+  | 'awaiting_acceptance'
+  | 'private_room_waiting'
+  | 'ready'
+  | 'countdown'
+  | 'active'
+  | 'round_results'
+  | 'completed'
+  | 'cancelled'
+  | 'expired'
+  | 'forfeited';
+
+export type BattleViewState = BattleRoomState | 'lobby' | 'searching' | 'match_found' | 'reconnecting';
+
+export interface BattleLifecycleSnapshot {
+  room_id: string;
+  mode: OnlineBattleMode;
+  state: BattleRoomState;
+  completed_at: string | null;
+}
+
 export interface BattleRoom {
   id: string;
   creator_id: string;

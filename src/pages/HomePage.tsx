@@ -9,7 +9,8 @@ import { buildDailyActivity, type DailyActivityAnswer } from '../lib/dailyActivi
 import { loadExamActivity } from '../lib/examActivity';
 import { loadBattleActivity } from '../lib/battleActivity';
 import { PRACTICE_PROGRESS_CHANGED_EVENT, PRACTICE_PROGRESS_CHANGED_STORAGE_KEY } from '../lib/practiceProgressEvents';
-import { supabase } from '../lib/supabase';
+import { isSupabaseEnabled, supabase } from '../lib/supabase';
+import { getStudyGoalStatus, getTokyoStudyDate, type StudyGoalStatus } from '../lib/studyRewards';
 import { Page, PracticeSession, ExamSession } from '../types';
 import AnnouncementBanner from '../components/AnnouncementBanner';
 
@@ -366,6 +367,7 @@ export default function HomePage({ currentPage, onNavigate, onSetExamDate }: Hom
   const [practiceSessions, setPracticeSessions] = useState<PracticeProgressSession[]>([]);
   const [examActivity, setExamActivity] = useState<DailyActivityAnswer[]>([]);
   const [battleActivity, setBattleActivity] = useState<DailyActivityAnswer[]>([]);
+  const [studyGoal, setStudyGoal] = useState<StudyGoalStatus | null>(null);
   const [progressError, setProgressError] = useState('');
   const [examSessions, setExamSessions] = useState<ExamSession[]>([]);
   const [daysLeft, setDaysLeft] = useState(92);
@@ -384,13 +386,14 @@ export default function HomePage({ currentPage, onNavigate, onSetExamDate }: Hom
       }
       loading = true;
       try {
-        const [progress, exams, target, activity, battles] = await Promise.allSettled([
+        const [progress, exams, target, activity, battles, goal] = await Promise.allSettled([
           loadPracticeProgress(userId!),
           supabase.from('exam_sessions').select('*').eq('user_id', userId!)
             .order('created_at', { ascending: false }).limit(10),
           supabase.from('exam_targets').select('target_date').eq('user_id', userId!).maybeSingle(),
           loadExamActivity(userId!),
           loadBattleActivity(userId!),
+          isSupabaseEnabled ? getStudyGoalStatus() : Promise.resolve(null),
         ]);
         if (cancelled) return;
         if (progress.status === 'fulfilled') {
@@ -398,6 +401,7 @@ export default function HomePage({ currentPage, onNavigate, onSetExamDate }: Hom
         }
         if (activity.status === 'fulfilled') setExamActivity(activity.value);
         if (battles.status === 'fulfilled') setBattleActivity(battles.value);
+        if (goal.status === 'fulfilled') setStudyGoal(goal.value);
         const historyError = progress.status === 'rejected' ? progress.reason
           : activity.status === 'rejected' ? activity.reason
             : battles.status === 'rejected' ? battles.reason : null;
@@ -424,12 +428,21 @@ export default function HomePage({ currentPage, onNavigate, onSetExamDate }: Hom
     const refreshFromStorage = (event: StorageEvent) => {
       if (event.key === PRACTICE_PROGRESS_CHANGED_STORAGE_KEY) refresh();
     };
+    let displayedTokyoDay = getTokyoStudyDate();
+    const rolloverTimer = isSupabaseEnabled ? window.setInterval(() => {
+      const day = getTokyoStudyDate();
+      if (day !== displayedTokyoDay) {
+        displayedTokyoDay = day;
+        refresh();
+      }
+    }, 30_000) : undefined;
     window.addEventListener('focus', refresh);
     window.addEventListener(PRACTICE_PROGRESS_CHANGED_EVENT, refresh);
     window.addEventListener('storage', refreshFromStorage);
     document.addEventListener('visibilitychange', refreshWhenVisible);
     return () => {
       cancelled = true;
+      window.clearInterval(rolloverTimer);
       window.removeEventListener('focus', refresh);
       window.removeEventListener(PRACTICE_PROGRESS_CHANGED_EVENT, refresh);
       window.removeEventListener('storage', refreshFromStorage);
@@ -507,7 +520,18 @@ export default function HomePage({ currentPage, onNavigate, onSetExamDate }: Hom
             </div>
 
             {/* Recent activity chart */}
-            <div className="order-4 xl:order-none">
+            <div className="order-4 space-y-4 xl:order-none">
+              {studyGoal && (
+                <section className="rounded-3xl border border-indigo-100 bg-white p-5 dark:border-indigo-400/20 dark:bg-[#0f1530]">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <h2 className="font-bold text-indigo-950 dark:text-white">{translate(language, 'studyRewards.goalTitle')}</h2>
+                    <span className="rounded-full bg-indigo-50 px-2.5 py-1 text-xs font-semibold text-indigo-700 dark:bg-indigo-900 dark:text-indigo-100">{translate(language, 'studyRewards.streakDays', { count: studyGoal.streak_days })}</span>
+                  </div>
+                  <p className="mt-2 text-sm text-slate-700 dark:text-slate-200">{translate(language, studyGoal.completed ? 'studyRewards.goalComplete' : 'studyRewards.goalProgress', { count: studyGoal.answered, target: studyGoal.target })}</p>
+                  <progress aria-label={translate(language, 'studyRewards.goalTitle')} className="mt-2 block h-2 w-full accent-indigo-600" value={Math.min(studyGoal.answered, studyGoal.target)} max={studyGoal.target} />
+                  <p className="mt-2 text-xs text-slate-500 dark:text-slate-300">{translate(language, 'studyRewards.resetTime')}</p>
+                </section>
+              )}
               <RecentActivityChart
                 answers={[...practiceSessions.flatMap(session => session.answer_activity), ...examActivity, ...battleActivity]}
                 language={language}
