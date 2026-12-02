@@ -32,6 +32,7 @@ VALUES ('31111111-0000-4000-8000-000000000003', 'Ratings separation test questio
 
 INSERT INTO public.answer_choices (id, question_id, choice_text, is_correct)
 VALUES ('31111111-0000-4000-8000-000000000004', '31111111-0000-4000-8000-000000000003', 'Correct choice', true);
+UPDATE public.mock_exam_settings SET question_count = 1 WHERE id;
 
 SET LOCAL ROLE authenticated;
 SELECT set_config('request.jwt.claim.sub', '31111111-0000-4000-8000-000000000001', true);
@@ -57,11 +58,8 @@ VALUES ('31111111-0000-4000-8000-000000000005', auth.uid(), 1, ARRAY['31111111-0
 INSERT INTO public.session_answers (session_id, question_id, selected_choice_id, is_correct)
 VALUES ('31111111-0000-4000-8000-000000000005', '31111111-0000-4000-8000-000000000003', '31111111-0000-4000-8000-000000000004', true);
 
-INSERT INTO public.exam_sessions (id, user_id, total_questions, correct_answers, completed_at)
-VALUES ('31111111-0000-4000-8000-000000000006', auth.uid(), 1, 1, now());
-
-INSERT INTO public.exam_answers (exam_session_id, question_id, selected_choice_id, is_correct)
-VALUES ('31111111-0000-4000-8000-000000000006', '31111111-0000-4000-8000-000000000003', '31111111-0000-4000-8000-000000000004', true);
+SELECT public.complete_study_mock_exam((public.start_study_mock_exam()->>'exam_id')::uuid,
+  '{"31111111-0000-4000-8000-000000000003":"31111111-0000-4000-8000-000000000004"}'::jsonb);
 
 SELECT pg_temp.assert_true((SELECT rating = 1000 AND placement_matches_completed = 0
   FROM public.get_player_rating()), 'learning and daily login rewards leave rated progress unchanged');

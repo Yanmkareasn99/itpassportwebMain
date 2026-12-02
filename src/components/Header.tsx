@@ -127,6 +127,8 @@ export default function Header({ title, subtitle, onNavigate }: HeaderProps) {
       case 'daily_login': return translate(language, 'ui.dailyLogin');
       case 'practice_answer': return translate(language, isCorrect ? 'ui.practiceCorrect' : 'ui.practiceWrong');
       case 'mock_answer': return translate(language, isCorrect ? 'ui.mockCorrect' : 'ui.mockWrong');
+      case 'daily_study_goal': return translate(language, 'studyRewards.goalTitle');
+      case 'study_streak_bonus': return translate(language, 'studyRewards.streakBonus');
       case 'battle_wager_lock': return translate(language, 'header.battleWager');
       case 'battle_draw_refund':
       case 'battle_cancel_refund':

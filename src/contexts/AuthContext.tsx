@@ -298,6 +298,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       localStorage.removeItem(`manabi-local-points:${user.id}`);
       localStorage.removeItem(`manabi-local-daily-points:${user.id}`);
       localStorage.removeItem(`manabi-local-point-ledger:${user.id}`);
+      localStorage.removeItem(`manabi-local-study-claims:${user.id}`);
       setProfile(null);
       setUser(null);
       setSession(null);

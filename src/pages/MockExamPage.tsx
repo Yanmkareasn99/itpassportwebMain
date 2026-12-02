@@ -1,9 +1,9 @@
-import { translateMessage, translate } from '../i18n';
+import { formatCoinAmount, translateMessage, translate } from '../i18n';
 import { useState, useEffect, useRef, useCallback, useMemo } from 'react';
 import { createPortal } from 'react-dom';
 import { Clock, ChevronLeft, ChevronRight, CheckCircle, XCircle, AlertCircle, BarChart2, Flag, GraduationCap, HelpCircle, List, Sparkles, X } from 'lucide-react';
 import Layout from '../components/Layout';
-import { supabase } from '../lib/supabase';
+import { isSupabaseEnabled, supabase } from '../lib/supabase';
 import { notifyPracticeProgressChanged } from '../lib/practiceProgressEvents';
 import { useAuth } from '../contexts/AuthContext';
 import { useLanguage } from '../contexts/LanguageContext';
@@ -12,7 +12,9 @@ import { awardLocalAnswerPoints } from '../lib/points';
 import { Question, AnswerChoice, Page } from '../types';
 import { AnswerChoiceContent, QuestionImage } from '../components/QuestionMedia';
 import { createAnswerChoiceOrders, getRandomizeAnswerChoicesPreference, shuffleItems } from '../lib/questionRandomization';
-import { loadQuestionCatalog } from '../lib/practice';
+import { loadQuestionCatalog, loadQuestionsByIds } from '../lib/practice';
+import { getErrorMessage } from '../lib/errorHandling';
+import { completeStudyMockExam, startStudyMockExam, type GradedMockExam } from '../lib/studyRewards';
 
 interface MockExamPageProps {
   currentPage: Page;
@@ -93,11 +95,14 @@ export default function MockExamPage({ currentPage, onNavigate }: MockExamPagePr
   const [userAnswers, setUserAnswers] = useState<Record<string, string>>({});
   const [timeLeft, setTimeLeft] = useState(DEFAULT_MOCK_EXAM_SETTINGS.duration_minutes * 60);
   const [loading, setLoading] = useState(false);
+  const [submitting, setSubmitting] = useState(false);
+  const [submissionFailed, setSubmissionFailed] = useState(false);
   const [sessionId, setSessionId] = useState<string | null>(null);
+  const [savedResult, setSavedResult] = useState<GradedMockExam | null>(null);
   const [showConfirm, setShowConfirm] = useState(false);
   const [pendingNavigation, setPendingNavigation] = useState<Page | null>(null);
   const [reviewMarks, setReviewMarks] = useState<Record<string, ReviewMark>>({});
-  const timerRef = useRef<ReturnType<typeof setInterval> | null>(null);
+  const deadlineRef = useRef(0);
   const finishingRef = useRef(false);
   const questionCardRef = useRef<HTMLDivElement | null>(null);
   const questionListRef = useRef<HTMLDivElement | null>(null);
@@ -125,35 +130,49 @@ export default function MockExamPage({ currentPage, onNavigate }: MockExamPagePr
     setLoading(true);
     setError('');
     try {
-      const config = await fetchMockExamSettings();
-      const questionCatalog = await loadQuestionCatalog();
-      if (questionCatalog.length < config.question_count) {
-        throw new Error(`This exam requires ${config.question_count} questions, but only ${questionCatalog.length} are available. Please ask an administrator to add questions or reduce the exam question count.`);
-      }
-      const selected = shuffleItems(questionCatalog).slice(0, config.question_count) as Question[];
+      let config: MockExamSettings;
+      let selected: Question[];
       let newSessionId: string | null = null;
-      if (user) {
-        const { data: session, error: sessionError } = await supabase.from('exam_sessions')
-          .insert({ user_id: user.id, total_questions: selected.length,
-            allowed_time_seconds: config.duration_minutes * 60, passing_score_percent: config.passing_score_percent })
-          .select().single();
-        if (sessionError) throw sessionError;
-        newSessionId = session.id;
+      if (isSupabaseEnabled && user) {
+        const attempt = await startStudyMockExam();
+        config = attempt;
+        deadlineRef.current = Date.now() + Date.parse(attempt.deadline_at) - Date.parse(attempt.server_time);
+        selected = await loadQuestionsByIds(attempt.question_ids);
+        if (selected.length !== attempt.question_count) throw new Error(translate('en', 'ui.studyExamQuestionsUnavailable'));
+        newSessionId = attempt.exam_id;
+      } else {
+        config = await fetchMockExamSettings();
+        const questionCatalog = await loadQuestionCatalog();
+        if (questionCatalog.length < config.question_count) {
+          throw new Error(`This exam requires ${config.question_count} questions, but only ${questionCatalog.length} are available. Please ask an administrator to add questions or reduce the exam question count.`);
+        }
+        selected = shuffleItems(questionCatalog).slice(0, config.question_count);
+        if (user) {
+          const { data: session, error: sessionError } = await supabase.from('exam_sessions')
+            .insert({ user_id: user.id, total_questions: selected.length,
+              allowed_time_seconds: config.duration_minutes * 60, passing_score_percent: config.passing_score_percent })
+            .select().single();
+          if (sessionError) throw sessionError;
+          newSessionId = session.id;
+        }
+        deadlineRef.current = Date.now() + config.duration_minutes * 60_000;
       }
       setSettings(config);
       setQuestions(selected);
       finishingRef.current = false;
+      setSavedResult(null);
+      setSubmissionFailed(false);
       setUserAnswers({});
       setReviewMarks({});
       setShowConfirm(false);
       setPendingNavigation(null);
       setMobileQuestionListOpen(false);
       setCurrentIndex(0);
-      setTimeLeft(config.duration_minutes * 60);
+      setTimeLeft(Math.max(0, Math.ceil((deadlineRef.current - Date.now()) / 1000)));
       setSessionId(newSessionId);
       setStage('exam');
     } catch (startError) {
-      setError(startError instanceof Error ? startError.message : 'Unable to start the exam. Please try again.');
+      setError(getErrorMessage(startError, 'Unable to start the exam. Please try again.'));
     } finally {
       setLoading(false);
     }
@@ -162,66 +181,55 @@ export default function MockExamPage({ currentPage, onNavigate }: MockExamPagePr
   const finishExam = useCallback(async () => {
     if (finishingRef.current) return;
     finishingRef.current = true;
-    if (timerRef.current) clearInterval(timerRef.current);
+    setSubmitting(true);
+    setError('');
     setShowConfirm(false);
     setPendingNavigation(null);
-    const timeTaken = examDuration - timeLeft;
-    let correct = 0;
-    for (const q of questions) {
-      const chosen = userAnswers[q.id];
-      const choices: AnswerChoice[] = (q.answer_choices ?? []) as AnswerChoice[];
-      if (chosen && choices.find(c => c.id === chosen)?.is_correct) correct++;
-    }
-    if (sessionId) {
-      const { error: updateError } = await supabase.from('exam_sessions').update({
-        correct_answers: correct,
-        time_taken_seconds: timeTaken,
-        completed_at: new Date().toISOString(),
-      }).eq('id', sessionId);
-      if (updateError) console.error('Failed to save exam result:', updateError.message);
-
-      const answerRows: {
-        exam_session_id: string;
-        question_id: string;
-        selected_choice_id: string;
-        is_correct: boolean;
-      }[] = [];
-      for (const q of questions) {
-        const chosen = userAnswers[q.id];
-        if (!chosen) continue;
-        const choices: AnswerChoice[] = (q.answer_choices ?? []) as AnswerChoice[];
-        const isCorrect = choices.find(c => c.id === chosen)?.is_correct ?? false;
-        if (user) await awardLocalAnswerPoints(user.id, isCorrect, 'mock');
-        answerRows.push({
-          exam_session_id: sessionId,
-          question_id: q.id,
-          selected_choice_id: chosen,
-          is_correct: isCorrect,
+    try {
+      if (sessionId && isSupabaseEnabled) {
+        const result = await completeStudyMockExam(sessionId, userAnswers);
+        setSavedResult(result);
+        setUserAnswers(result.selected_answers);
+        notifyPracticeProgressChanged(result.coins_awarded);
+      } else if (sessionId) {
+        const answerRows = questions.flatMap(question => {
+          const choice = question.answer_choices?.find(item => item.id === userAnswers[question.id]);
+          return choice ? [{ exam_session_id: sessionId, question_id: question.id, selected_choice_id: choice.id, is_correct: choice.is_correct }] : [];
         });
+        const { error: updateError } = await supabase.from('exam_sessions').update({
+          correct_answers: answerRows.filter(answer => answer.is_correct).length,
+          time_taken_seconds: examDuration - timeLeft,
+          completed_at: new Date().toISOString(),
+        }).eq('id', sessionId);
+        if (updateError) throw updateError;
+        if (answerRows.length > 0) {
+          const { error: answerError } = await supabase.from('exam_answers').insert(answerRows);
+          if (answerError) throw answerError;
+          if (user) answerRows.forEach(answer => awardLocalAnswerPoints(user.id, answer.is_correct, 'mock', answer.question_id));
+        }
+        notifyPracticeProgressChanged();
       }
-      // Lưu tất cả câu trả lời bằng 1 request thay vì insert từng câu
-      if (answerRows.length > 0) {
-        const { error: answerError } = await supabase.from('exam_answers').insert(answerRows);
-        if (answerError) console.error('Failed to save exam answers:', answerError.message);
-      }
-      notifyPracticeProgressChanged();
+      setStage('result');
+    } catch (saveError) {
+      setError(getErrorMessage(saveError, translate('en', 'ui.saveStudyExam')));
+      setSubmissionFailed(true);
+      finishingRef.current = false;
+    } finally {
+      setSubmitting(false);
     }
-    setStage('result');
   }, [examDuration, questions, sessionId, timeLeft, user, userAnswers]);
 
   useEffect(() => {
     if (stage !== 'exam') return;
-    timerRef.current = setInterval(() => {
-      setTimeLeft(value => Math.max(0, value - 1));
+    const timer = setInterval(() => {
+      setTimeLeft(Math.max(0, Math.ceil((deadlineRef.current - Date.now()) / 1000)));
     }, 1000);
-    return () => {
-      if (timerRef.current) clearInterval(timerRef.current);
-    };
+    return () => clearInterval(timer);
   }, [stage]);
 
   useEffect(() => {
-    if (stage === 'exam' && timeLeft === 0) void finishExam();
-  }, [finishExam, stage, timeLeft]);
+    if (stage === 'exam' && timeLeft === 0 && !submissionFailed) void finishExam();
+  }, [finishExam, stage, submissionFailed, timeLeft]);
 
   function handleNavigate(nextPage: Page) {
     if (stage === 'exam' && nextPage !== 'mock-exam') {
@@ -275,7 +283,7 @@ export default function MockExamPage({ currentPage, onNavigate }: MockExamPagePr
 
   // Bấm nộp bài: nếu còn câu chưa trả lời thì hỏi xác nhận trước
   function requestFinish() {
-    if (unansweredCount > 0) {
+    if (!submissionFailed && unansweredCount > 0) {
       setShowConfirm(true);
     } else {
       void finishExam();
@@ -411,9 +419,10 @@ export default function MockExamPage({ currentPage, onNavigate }: MockExamPagePr
       const ch: AnswerChoice[] = (q.answer_choices ?? []) as AnswerChoice[];
       if (chosen && ch.find(c => c.id === chosen)?.is_correct) correct++;
     }
+    correct = savedResult?.correct_answers ?? correct;
     const pct = total > 0 ? Math.round((correct / total) * 100) : 0;
     const passed = hasPassedMockExam(correct, total, settings?.passing_score_percent ?? DEFAULT_MOCK_EXAM_SETTINGS.passing_score_percent);
-    const timeTaken = examDuration - timeLeft;
+    const timeTaken = savedResult?.time_taken_seconds ?? examDuration - timeLeft;
 
     return (
       <Layout currentPage={currentPage} onNavigate={handleNavigate} title={translate(language, 'mockExamPage.examResults')} subtitle={translate(language, 'mockExamPage.mockExam')}>
@@ -434,6 +443,9 @@ export default function MockExamPage({ currentPage, onNavigate }: MockExamPagePr
                 {passed ? (translate(language, 'mockExamPage.passedCongratulations')) : (translate(language, 'mockExamPage.notPassedTryAgain'))}
               </p>
               <p className="mt-2 text-gray-500 dark:text-[#94A3B8]">{translate(language, 'mockExamPage.resultSummary', { total, correct, time: formatTime(timeTaken) })}</p>
+              {savedResult && <p className="mt-2 font-semibold text-slate-700 dark:text-slate-200">{translate(language, 'studyRewards.mockCoins', { amount: formatCoinAmount(language, savedResult.coins_awarded) })}</p>}
+              {savedResult && !savedResult.eligible && <p className="mt-1 text-sm text-slate-600 dark:text-slate-300">{translate(language, 'studyRewards.mockLate')}</p>}
+              {Boolean(savedResult?.already_rewarded) && <p className="mt-1 text-sm text-slate-600 dark:text-slate-300">{translate(language, 'studyRewards.mockAlreadyClaimed', { count: savedResult?.already_rewarded ?? 0 })}</p>}
             </div>
           </div>
 
@@ -444,7 +456,7 @@ export default function MockExamPage({ currentPage, onNavigate }: MockExamPagePr
               {questions.map((q, i) => {
                 const chosen = userAnswers[q.id];
                 const ch: AnswerChoice[] = (q.answer_choices ?? []) as AnswerChoice[];
-                const isCorrect = !!chosen && (ch.find(c => c.id === chosen)?.is_correct ?? false);
+                const isCorrect = savedResult ? savedResult.correct_question_ids.includes(q.id) : !!chosen && (ch.find(c => c.id === chosen)?.is_correct ?? false);
                 const correctChoice = ch.find(c => c.is_correct);
                 return (
                   <div key={q.id} className="flex items-start gap-3 rounded-2xl border border-gray-100 bg-gray-50/70 p-3 dark:border-[rgba(255,255,255,0.08)] dark:bg-[rgba(255,255,255,0.04)]">
@@ -500,6 +512,8 @@ export default function MockExamPage({ currentPage, onNavigate }: MockExamPagePr
   return (
     <Layout currentPage={currentPage} onNavigate={handleNavigate} title={translate(language, 'mockExamPage.mockExam')} subtitle={translate(language, 'mockExamPage.inProgress')}>
       <div className="mx-auto max-w-7xl">
+        {error && <p role="alert" className="mb-4 rounded-2xl bg-rose-50 p-4 text-sm text-rose-700 dark:bg-rose-950 dark:text-rose-200">{translateMessage(language, error)}</p>}
+        {submissionFailed && <button type="button" onClick={() => void finishExam()} disabled={submitting} className={`mb-4 rounded-full px-4 py-2 text-sm font-semibold ${BTN_SUCCESS}`}>{translate(language, 'ui.retry')}</button>}
         {/* Timer banner */}
         <div className={`${BANNER} mb-5 p-4 sm:p-5`}>
           <span
@@ -578,6 +592,7 @@ export default function MockExamPage({ currentPage, onNavigate }: MockExamPagePr
                 return (
                   <button type="button"
                     key={choice.id}
+                    disabled={submitting || timeLeft === 0}
                     onClick={() => setUserAnswers(prev => ({ ...prev, [question.id]: choice.id }))}
                     className={`flex w-full items-center gap-3 rounded-2xl border-2 p-4 text-left text-slate-800 transition-all dark:text-[#F8FAFC] ${
                       selected
@@ -628,6 +643,7 @@ export default function MockExamPage({ currentPage, onNavigate }: MockExamPagePr
               ) : (
                 <button type="button"
                   onClick={requestFinish}
+                  disabled={submitting}
                   className={`shrink-0 rounded-full px-5 py-2.5 text-sm font-semibold transition sm:px-7 ${BTN_SUCCESS}`}
                 >
                   {translate(language, 'mockExamPage.finishExam')}

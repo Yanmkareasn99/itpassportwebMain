@@ -150,6 +150,16 @@ An accepted match reserves each player's maximum loss in the existing wallet. Th
 
 Run `psql -h 127.0.0.1 -p 54322 -U postgres -d postgres -v ON_ERROR_STOP=1 -f tests/db/ranked_wagers.sql` on a local Supabase database to verify pricing, zero balances, permissions, refunds, and atomic failure recovery. In isolated PostgreSQL 17.12, competing transactions confirmed single reservation and settlement, including a wallet spend that invalidated an offer during acceptance. The upgrade preserved existing ledger entries and exercised legacy login rewards and matchmaking above the original balance limit. The server flag controls admission. Phase 6 supplies new offers and consumes requeue requests. Phase 10 adds unattended recovery. [Ranked wager integration test](../tests/db/ranked_wagers.sql)
 
+### Phase 5 implementation
+
+The default daily login reward is 100 MC. The first correct answer to each canonical practice question pays 10 MC, and the first correct answer to each canonical mock exam question pays 15 MC. Incorrect answers earn 0 MC. The migration preserves existing wallets, ledger entries, and daily login overrides. Positive historical correct-answer entries count as claimed when their question can be identified. [Study rewards migration](../supabase/migrations/20261202004000_add_study_rewards.sql)
+
+The daily goal shares progress across practice and completed mock exams. It pays 50 MC for answering 10 distinct questions on a Tokyo calendar day, regardless of correctness. Each question can count again on a later day. Completing the goal on consecutive days pays another 300 MC on days 7, 14, 21, and so on. A missed day resets the streak. The home dashboard displays progress and the current streak. [Study dashboard](../src/pages/HomePage.tsx)
+
+The server grades practice answers and assigns and grades authenticated mock exams. Mock answers count on the Tokyo day of completion when received within the attempt deadline and its 15-second submission grace period. Late submissions remain available for review. Existing clients can still save legacy mock history. Only server-issued mock attempts can earn coins or goal progress. [Verified mock exam migration](../supabase/migrations/20261202005000_add_verified_mock_rewards.sql)
+
+Run `psql -h 127.0.0.1 -p 54322 -U postgres -d postgres -v ON_ERROR_STOP=1 -f tests/db/study_rewards.sql` on a local Supabase database. The isolated PostgreSQL 17.12 upgrade preserved an existing wallet and ledger entry exactly and prevented another payout for the paid question. Two independent authenticated sessions confirmed single payouts for practice, mock completion, the daily goal, and daily login under concurrent submission. [Study rewards integration test](../tests/db/study_rewards.sql)
+
 ### Phase sequence
 
 | Phase | Scope and verification checkpoint |
