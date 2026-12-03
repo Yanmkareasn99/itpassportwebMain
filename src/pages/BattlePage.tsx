@@ -8,6 +8,7 @@ import PrivateRoomPanel from '../components/PrivateRoomPanel';
 import { RankedOfferDetails } from '../components/RankedOfferPanel';
 import RankedSearchPanel from '../components/RankedSearchPanel';
 import Layout from '../components/Layout';
+import OnlineBattleArena from '../components/OnlineBattleArena';
 import TrainingBattle from '../components/TrainingBattle';
 import { supabase, isSupabaseEnabled } from '../lib/supabase';
 import { useAuth } from '../contexts/AuthContext';
@@ -35,6 +36,7 @@ import { getErrorMessage } from '../lib/errorHandling';
 import { canLeavePrivateRoom } from '../lib/privateRooms';
 import { useRankedMatchmaking } from '../lib/useRankedMatchmaking';
 import { usePrivateRoom } from '../lib/usePrivateRoom';
+import { isOnlineBattleInProgress } from '../lib/onlineBattle';
 import type { TrainingDifficulty } from '../lib/trainingBattle';
 
 interface BattlePageProps {
@@ -157,6 +159,12 @@ export default function BattlePage({ currentPage, onNavigate }: BattlePageProps)
   const ranked = useRankedMatchmaking(onlinePlayer);
   const [stage, setStage] = useState<BattleStage>('lobby');
   const privateRooms = usePrivateRoom(stage === 'lobby' ? onlinePlayer : undefined);
+  const [onlineMatchId, setOnlineMatchId] = useState<string | null>(null);
+  const [dismissedOnlineMatch, setDismissedOnlineMatch] = useState<string | null>(null);
+  const rankedMatch = ranked.status?.status === 'active' ? ranked.status.offer.match_id : null;
+  const privateMatch = privateRooms.room && isOnlineBattleInProgress(privateRooms.room.state) ? privateRooms.room.room_id : null;
+  const discoveredMatch = rankedMatch ?? privateMatch;
+  const visibleOnlineMatch = onlineMatchId ?? (discoveredMatch !== dismissedOnlineMatch ? discoveredMatch : null);
   const [rooms, setRooms] = useState<BattleRoom[]>([]);
   const [activeRoom, setActiveRoom] = useState<BattleRoom | null>(null);
   const [trainingDifficulty, setTrainingDifficulty] = useState<TrainingDifficulty>('normal');
@@ -194,6 +202,10 @@ export default function BattlePage({ currentPage, onNavigate }: BattlePageProps)
     currentRoomId.current = undefined;
     window.clearTimeout(advanceTimer.current);
   }, []);
+
+  useEffect(() => {
+    if (visibleOnlineMatch && !onlineMatchId) setOnlineMatchId(visibleOnlineMatch);
+  }, [onlineMatchId, visibleOnlineMatch]);
 
   const isCreator = activeRoom?.creator_id === profile?.id;
   const activeCreatorId = activeRoom?.creator_id;
@@ -705,7 +717,21 @@ export default function BattlePage({ currentPage, onNavigate }: BattlePageProps)
     );
   }
 
-  const rankedStatus = ranked.status;
+  if (stage === 'lobby' && visibleOnlineMatch) {
+    return (
+      <Layout currentPage={currentPage} onNavigate={onNavigate}
+        title={translate(language, 'battlePage.battle')} subtitle={translate(language, 'battlePage.battleInProgress')}>
+        <div className="mx-auto max-w-2xl">
+          <OnlineBattleArena key={visibleOnlineMatch} matchId={visibleOnlineMatch} onExit={() => {
+            setDismissedOnlineMatch(visibleOnlineMatch);
+            setOnlineMatchId(null);
+          }} />
+        </div>
+      </Layout>
+    );
+  }
+
+  const rankedStatus = rankedMatch && rankedMatch === dismissedOnlineMatch ? null : ranked.status;
   if (stage === 'lobby' && (rankedStatus?.status === 'searching' || rankedStatus?.status === 'offer' || rankedStatus?.status === 'active')) {
     const searching = rankedStatus.status === 'searching';
     const title = searching ? 'battlePage.findingMatch' : 'rankedOffer.title';
@@ -730,7 +756,7 @@ export default function BattlePage({ currentPage, onNavigate }: BattlePageProps)
     );
   }
 
-  const privateRoom = privateRooms.room;
+  const privateRoom = privateMatch && privateMatch === dismissedOnlineMatch ? null : privateRooms.room;
   if (stage === 'lobby' && privateRoom && privateRoom.state !== 'completed') {
     const navigate = async (page: Page) => {
       if (page === currentPage || privateRooms.busy) return;

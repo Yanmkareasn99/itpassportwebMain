@@ -5,6 +5,7 @@ import { invalidatePracticeQuestionCache } from '../../src/lib/practice';
 import { PRACTICE_PROGRESS_CHANGED_EVENT } from '../../src/lib/practiceProgressEvents';
 import type { RankedMatchOffer } from '../../src/lib/rankedOffers';
 import type { PrivateRoom } from '../../src/lib/privateRooms';
+import type { OnlineBattleRound } from '../../src/lib/onlineBattle';
 
 const mocks = vi.hoisted(() => ({
   room: {
@@ -31,7 +32,9 @@ const mocks = vi.hoisted(() => ({
     { ranking_position: 1, user_id: 'alice', name: 'Alice', win_count: 4, correct_answer_count: 100 },
     { ranking_position: 2, user_id: 'me', name: 'Me', win_count: 3, correct_answer_count: 120 },
   ],
-  create: vi.fn(), getMatchmaking: vi.fn(), findMatch: vi.fn(), cancelMatch: vi.fn(), respond: vi.fn(), privateRpc: vi.fn(), join: vi.fn(), cancel: vi.fn(), expire: vi.fn(), expireAbandoned: vi.fn(), leave: vi.fn(), rejoin: vi.fn(), abandon: vi.fn(), submit: vi.fn(), complete: vi.fn(), channel: vi.fn(), rpc: vi.fn(),
+  create: vi.fn(), getMatchmaking: vi.fn(), findMatch: vi.fn(), cancelMatch: vi.fn(), respond: vi.fn(), privateRpc: vi.fn(),
+  readRound: vi.fn(), submitRound: vi.fn(), realtimeSignal: undefined as ((event: unknown) => void) | undefined,
+  join: vi.fn(), cancel: vi.fn(), expire: vi.fn(), expireAbandoned: vi.fn(), leave: vi.fn(), rejoin: vi.fn(), abandon: vi.fn(), submit: vi.fn(), complete: vi.fn(), channel: vi.fn(), rpc: vi.fn(),
 }));
 vi.mock('../../src/contexts/AuthContext', () => {
   const auth = { profile: { id: 'me', name: 'Me' } };
@@ -89,6 +92,8 @@ vi.mock('../../src/lib/supabase', () => ({
       if (name === 'cancel_ranked_matchmaking') return mocks.cancelMatch(name, args);
       if (name === 'respond_to_ranked_offer') return mocks.respond(name, args);
       if (name.includes('_private_')) return mocks.privateRpc(name, args);
+      if (name === 'get_online_battle_round') return mocks.readRound(name, args);
+      if (name === 'submit_online_battle_round_answer') return mocks.submitRound(name, args);
       return mocks.rpc(name, args);
     },
   },
@@ -124,8 +129,27 @@ function rankedOffer(overrides: Partial<RankedMatchOffer> = {}): RankedMatchOffe
 }
 
 function offerStatus(offer = rankedOffer()) {
-  return { status: offer.state === 'active' ? 'active' : 'offer', search_id: 'search-1', heartbeat_seconds: 5, offer };
+  return { status: offer.state === 'awaiting_acceptance' ? 'offer' : 'active', search_id: 'search-1', heartbeat_seconds: 5, offer };
 }
+
+function onlineRound(overrides: Partial<OnlineBattleRound> = {}): OnlineBattleRound {
+  const startsAt = new Date(Date.now() + 3000).toISOString();
+  return {
+    match_id: 'ranked-room', mode: 'ranked', state: 'countdown', revision: 1,
+    server_time: new Date().toISOString(), round_number: 1, question_count: 5, round_seconds: 30,
+    starts_at: startsAt, phase_ends_at: startsAt, question: null, your_choice_id: null,
+    opponent_submitted: false, round_result: null, player_name: 'Me', opponent_name: 'Rival',
+    player_score: 0, opponent_score: 0, outcome: null, net_rp: null, net_mc: null, ...overrides,
+  };
+}
+
+const serverQuestion = {
+  id: 'round-token-1', question_text: 'Server question', question_number: 1, image_url: null,
+  choices: [
+    { id: 'choice-token-1', choice_text: 'Server choice A', sort_order: 0 },
+    { id: 'choice-token-2', choice_text: 'Server choice B', sort_order: 1 },
+  ],
+};
 
 async function openCreateRoom() {
   await renderLobby();
@@ -183,12 +207,14 @@ beforeEach(() => {
   mocks.room.abandoning_user_id = null;
   mocks.room.abandonment_deadline_at = null;
   mocks.matchRooms = [];
+  mocks.realtimeSignal = undefined;
   mocks.answers = [{ user_id: 'them', question_id: 'q1', selected_choice_id: 'a1', is_correct: true }];
   mocks.channel.mockImplementation((name: string) => {
     let presenceSync: (() => void) | undefined;
     const channel = {
-      on: (event: string, config: { event?: string }, callback?: () => void) => {
+      on: (event: string, config: { event?: string; table?: string }, callback?: () => void) => {
         if (event === 'presence' && config.event === 'sync') presenceSync = callback;
+        if (event === 'postgres_changes' && config.table === 'battle_round_signals') mocks.realtimeSignal = callback;
         return channel;
       },
       subscribe: (callback?: (status: string) => void) => {
@@ -216,6 +242,9 @@ beforeEach(() => {
   mocks.findMatch.mockResolvedValue({ data: searching(), error: null });
   mocks.cancelMatch.mockResolvedValue({ data: { status: 'idle' }, error: null });
   mocks.privateRpc.mockResolvedValue({ data: null, error: null });
+  mocks.readRound.mockImplementation(async (_name, args: { target_match_id: string }) => ({
+    data: onlineRound({ match_id: args.target_match_id }), error: null,
+  }));
   mocks.join.mockImplementation(async () => {
     mocks.room.opponent_id = 'me';
     mocks.room.status = 'active';
@@ -345,6 +374,83 @@ it('discards a training round when leaving before the computer answers', async (
 
 // ---------------------------------------------------------------- Lobby
 
+it('hands a ranked countdown to the server-controlled arena and reveals only the locked round', async () => {
+  useTrainingClock();
+  let snapshot = onlineRound();
+  const snapshotResponse = () => ({ data: { ...snapshot, server_time: new Date().toISOString() }, error: null });
+  mocks.getMatchmaking.mockResolvedValue({ data: offerStatus(rankedOffer({ state: 'countdown' })), error: null });
+  mocks.readRound.mockImplementation(async () => snapshotResponse());
+  await renderLobby();
+  expect(screen.getByRole('timer').textContent).toBe('3');
+  expect(screen.queryByText('Server question')).toBeNull();
+  await tick(1);
+  expect(screen.getByRole('timer').textContent).toBe('2');
+  await tick(1);
+  expect(screen.getByRole('timer').textContent).toBe('1');
+  await tick(1);
+  expect(screen.getByText('START')).toBeTruthy();
+
+  const started = { ...snapshot, question: serverQuestion, state: 'active' as const, revision: 2,
+    phase_ends_at: new Date(Date.now() + 30_000).toISOString() };
+  snapshot = started;
+  await act(async () => { mocks.realtimeSignal?.({ new: { revision: 99, explanation: 'Untrusted broadcast text' } }); });
+  expect(screen.getByText('Server question')).toBeTruthy();
+  expect(screen.queryByText('Untrusted broadcast text')).toBeNull();
+  expect(screen.queryByText('Test question')).toBeNull();
+
+  const answered = { ...started, your_choice_id: 'choice-token-1', revision: 3 };
+  mocks.submitRound.mockResolvedValueOnce({ data: { error: null, battle: answered }, error: null });
+  snapshot = answered;
+  fireEvent.click(screen.getByRole('button', { name: /Server choice A/ }));
+  await settle();
+  expect(mocks.submitRound).toHaveBeenCalledWith('submit_online_battle_round_answer', {
+    target_match_id: 'ranked-room', target_question: 'round-token-1', selected_choice: 'choice-token-1', display_language: 'en',
+  });
+  expect(screen.getByRole<HTMLButtonElement>('button', { name: /Server choice B/ }).disabled).toBe(true);
+  expect(screen.queryByRole('region', { name: 'Round feedback' })).toBeNull();
+  expect(mocks.submit).not.toHaveBeenCalled();
+
+  snapshot = { ...answered, revision: 4, state: 'round_results', player_score: 1, opponent_submitted: true,
+    round_result: { opponent_choice_id: 'choice-token-2', correct_choice_ids: ['choice-token-1'], explanation: 'Saved server explanation' } };
+  await tick(1);
+  const feedback = screen.getByRole('region', { name: 'Round feedback' });
+  expect(within(feedback).getByText('Server choice B')).toBeTruthy();
+  expect(within(feedback).getByText('Saved server explanation')).toBeTruthy();
+  snapshot = started;
+  await tick(1);
+  expect(screen.getByText('Saved server explanation')).toBeTruthy();
+
+  mocks.getMatchmaking.mockResolvedValue({ data: { status: 'idle' }, error: null });
+  snapshot = onlineRound({ revision: 20, state: 'completed', starts_at: null, phase_ends_at: null,
+    player_score: 4, opponent_score: 1, outcome: 'win', net_rp: 16, net_mc: 50 });
+  await tick(4);
+  expect(screen.getByRole('heading', { name: 'Victory' })).toBeTruthy();
+  expect(screen.getByText('+16 RP')).toBeTruthy();
+  expect(screen.getByText('+50 MC')).toBeTruthy();
+  fireEvent.click(screen.getByRole('button', { name: 'Back to Lobby' }));
+  await settle();
+  expect(screen.getByText('Battle Rankings')).toBeTruthy();
+});
+
+it('refetches after connectivity returns and restores an accepted answer', async () => {
+  useTrainingClock();
+  mocks.getMatchmaking.mockResolvedValueOnce({ data: offerStatus(rankedOffer({ state: 'active' })), error: null });
+  const started = onlineRound({ question: serverQuestion, state: 'active', revision: 2,
+    starts_at: new Date(Date.now() - 5000).toISOString(), phase_ends_at: new Date(Date.now() + 25_000).toISOString() });
+  mocks.readRound.mockResolvedValueOnce({ data: started, error: null });
+  mocks.readRound.mockResolvedValueOnce({ data: null, error: { message: 'Connection lost' } });
+  mocks.readRound.mockResolvedValue({ data: { ...started, your_choice_id: 'choice-token-1', revision: 3 }, error: null });
+  await renderLobby();
+  await tick(1);
+  expect(screen.getByRole('alert').textContent).toContain('Connection interrupted');
+  await act(async () => { window.dispatchEvent(new Event('online')); });
+  await settle();
+  expect(screen.queryByRole('alert')).toBeNull();
+  expect(screen.getByText('Answer received. Waiting for the round to finish.')).toBeTruthy();
+  fireEvent.click(screen.getByRole('button', { name: /Server choice B/ }));
+  expect(mocks.submitRound).not.toHaveBeenCalled();
+});
+
 it('shows the server rating and placement progress without substituting the coin balance', async () => {
   mocks.balance = 0;
   await renderLobby();
@@ -467,7 +573,7 @@ describe('lobby dialogs', () => {
     await settle();
     fireEvent.click(screen.getByRole('button', { name: 'Play training battle' }));
     await settle();
-    expect(screen.getByText('Match accepted')).toBeTruthy();
+    expect(screen.getByText('Battle starts in')).toBeTruthy();
     expect(screen.queryByText('Test question')).toBeNull();
   });
 
@@ -487,7 +593,7 @@ describe('lobby dialogs', () => {
 
     mocks.findMatch.mockResolvedValue({ data: offerStatus(rankedOffer({ state: 'active', you_accepted: true, opponent_accepted: true })), error: null });
     await tick(1);
-    expect(screen.getByText('Match accepted')).toBeTruthy();
+    expect(screen.getByText('Battle starts in')).toBeTruthy();
     expect(mocks.join).not.toHaveBeenCalled();
   });
 
@@ -661,11 +767,12 @@ describe('private rooms', () => {
     const bothReady = { ...saved, host: { ...saved.host, ready: true }, guest: { ...guest, ready: true } };
     mocks.privateRpc.mockResolvedValue({ data: bothReady, error: null });
     await tick(2);
-    mocks.privateRpc.mockResolvedValueOnce({ data: { ...bothReady, state: 'active' }, error: null });
+    mocks.privateRpc.mockResolvedValueOnce({ data: { ...bothReady, state: 'countdown' }, error: null });
     fireEvent.click(screen.getByRole('button', { name: 'Start battle' }));
     await settle();
     expect(mocks.privateRpc).toHaveBeenCalledWith('start_private_room', { target_room_id: 'private-1', expected_version: 'version-2' });
-    expect(screen.getByText('Battle started.')).toBeTruthy();
+    expect(screen.getByText('Battle starts in')).toBeTruthy();
+    expect(mocks.readRound).toHaveBeenCalledWith('get_online_battle_round', { target_match_id: 'private-1', display_language: 'en' });
   });
 
   it('shows a private result and enters a new lobby only after rematch consent', async () => {

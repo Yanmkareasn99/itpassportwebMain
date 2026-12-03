@@ -1,13 +1,14 @@
 import { useEffect, useState } from 'react';
-import { AnswerChoice, Question } from '../types';
 import {
   getAnswerChoiceImageUrl,
   getQuestionImageUrl,
   isImageReference,
+  type ChoiceMediaData,
+  type QuestionMediaData,
 } from '../lib/questionImages';
 
 interface QuestionImageProps {
-  question: Question | undefined;
+  question: QuestionMediaData | undefined;
 }
 
 export function QuestionImage({ question }: QuestionImageProps) {
@@ -41,8 +42,8 @@ export function QuestionImage({ question }: QuestionImageProps) {
 }
 
 interface AnswerChoiceContentProps {
-  question: Question | undefined;
-  choice: AnswerChoice;
+  question: QuestionMediaData | undefined;
+  choice: ChoiceMediaData;
   displayIndex: number;
 }
 

@@ -131,10 +131,11 @@ BEGIN
   PERFORM pg_temp.sign_in(2);
   PERFORM public.set_private_room_ready(room_id, settings_version, true);
   PERFORM pg_temp.sign_in(1);
-  PERFORM pg_temp.assert_true(public.start_private_room(room_id, settings_version)->>'state' = 'active', 'the host can start after both players are ready');
-  PERFORM pg_temp.assert_true(public.start_private_room(room_id, settings_version)->>'state' = 'active', 'start retries return the active room');
+  PERFORM pg_temp.assert_true(public.start_private_room(room_id, settings_version)->>'state' = 'countdown', 'the host can start after both players are ready');
+  PERFORM pg_temp.assert_true(public.start_private_room(room_id, settings_version)->>'state' = 'countdown', 'start retries return the existing countdown');
   PERFORM pg_temp.expect_error(format('SELECT public.leave_private_room(%L)', room_id), 'privateRoom.alreadyStarted', '55000');
 
+  UPDATE public.battle_rooms SET v3_state = 'active' WHERE id = room_id;
   UPDATE public.battle_rooms SET v3_state = 'round_results' WHERE id = room_id;
   UPDATE public.battle_rooms SET v3_state = 'completed' WHERE id = room_id;
   snapshot := public.respond_private_rematch(room_id, true);
