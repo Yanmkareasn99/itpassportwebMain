@@ -851,7 +851,7 @@ export default function BattlePage({ currentPage, onNavigate }: BattlePageProps)
             </select>
           </label>
           {errorBox}
-          {records && <BattleRecords key={records} mode={records} />}
+          {records && <BattleRecords key={records} mode={records} playerId={profile?.id} />}
           {privateRoom?.state === 'completed' && <PrivateRoomPanel key={privateRoom.room_id} room={privateRoom} controller={privateRooms} />}
           {rooms.length > 0 && (
             <section className={`${panel} space-y-3 p-5`}>

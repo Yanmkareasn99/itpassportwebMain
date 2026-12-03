@@ -28,10 +28,11 @@ const mocks = vi.hoisted(() => ({
   balance: 100,
   questionCount: 1,
   getRank: vi.fn(),
+  rankedProfile: vi.fn(),
   reviewRound: vi.fn(),
   rankings: [
-    { ranking_position: 1, user_id: 'alice', name: 'Alice', avatar_url: null, rating: 1500 },
-    { ranking_position: 2, user_id: 'me', name: 'Me', avatar_url: null, rating: 1220 },
+    { ranking_position: 1, user_id: 'alice', name: 'Alice', avatar_url: null, rating: 1500, wins: 3, matches_played: 6 },
+    { ranking_position: 2, user_id: 'me', name: 'Me', avatar_url: null, rating: 1220, wins: 1, matches_played: 5 },
   ],
   create: vi.fn(), getMatchmaking: vi.fn(), findMatch: vi.fn(), cancelMatch: vi.fn(), respond: vi.fn(), privateRpc: vi.fn(),
   readRound: vi.fn(), submitRound: vi.fn(), surrenderRound: vi.fn(), realtimeSignal: undefined as ((event: unknown) => void) | undefined,
@@ -88,6 +89,7 @@ vi.mock('../../src/lib/supabase', () => ({
     removeChannel: vi.fn(),
     rpc: (name: string, args?: unknown) => {
       if (name === 'get_battle_player_stats') return { maybeSingle: mocks.getRank };
+      if (name === 'get_ranked_player_profile') return { maybeSingle: mocks.rankedProfile };
       if (name === 'get_ranked_matchmaking') return mocks.getMatchmaking(name, args);
       if (name === 'find_ranked_match') return mocks.findMatch(name, args);
       if (name === 'cancel_ranked_matchmaking') return mocks.cancelMatch(name, args);
@@ -239,6 +241,9 @@ beforeEach(() => {
   mocks.rpc.mockImplementation(async (name: string) => ({ data: name === 'get_ranked_leaderboard' ? mocks.rankings : [], error: null }));
   mocks.getRank.mockResolvedValue({ data: { rating: 1000, placement_matches_completed: 0,
     wins: 0, losses: 0, matches_played: 0, current_win_streak: 0 }, error: null });
+  mocks.rankedProfile.mockResolvedValue({ data: { rating: 1000, highest_rating: 1000, highest_placed_rating: null,
+    placement_matches_completed: 0, ranking_position: null, wins: 0, losses: 0, draws: 0, matches_played: 0,
+    current_win_streak: 0, longest_win_streak: 0, net_ranked_coins: 0 }, error: null });
   mocks.reviewRound.mockResolvedValue({ data: [], error: null });
   mocks.submit.mockImplementation(async (_room, question, choice) => {
     mocks.answers.push({ user_id: 'me', question_id: question, selected_choice_id: choice, is_correct: choice === 'a1' });
@@ -573,11 +578,86 @@ it('opens ranked leaderboard and caller history using the new battle records', a
   const leaderboard = screen.getByRole('region', { name: 'Leaderboard' });
   expect(within(leaderboard).getByText('Alice')).toBeTruthy();
   expect(within(leaderboard).getByText('1,500 RP')).toBeTruthy();
-  expect(mocks.rpc).toHaveBeenCalledWith('get_ranked_leaderboard', { page_size: 10 });
+  const stats = screen.getByRole('region', { name: 'Your ranked stats' });
+  expect(within(stats).getByText('0%')).toBeTruthy();
+  expect(within(stats).getByText('0/5 placement matches')).toBeTruthy();
+  expect(mocks.rpc).toHaveBeenCalledWith('get_ranked_leaderboard', { page_size: 11, page_offset: 0 });
   fireEvent.click(screen.getByRole('button', { name: 'Battle History' }));
   await settle();
   expect(screen.getByText('Your completed battles will appear here.')).toBeTruthy();
-  expect(mocks.rpc).toHaveBeenCalledWith('get_battle_history', { page_size: 10 });
+  expect(mocks.rpc).toHaveBeenCalledWith('get_battle_history', {
+    page_size: 11, page_offset: 0, mode_filter: null, outcome_filter: null,
+  });
+});
+
+it('keeps the caller’s ranked position and totals visible when paging the leaderboard', async () => {
+  await renderLobby();
+  const players = Array.from({ length: 10 }, (_, index) => ({
+    ...mocks.rankings[0], user_id: `p${index}`, name: `Player ${index + 1}`, ranking_position: index + 1,
+  }));
+  const me = { ...mocks.rankings[1], ranking_position: 11 };
+  mocks.rpc.mockImplementation(async (_name: string, args: { page_offset: number }) => ({
+    data: args.page_offset === 0 ? [...players, me] : [me], error: null,
+  }));
+  mocks.rankedProfile.mockResolvedValue({ data: {
+    rating: 1220, highest_rating: 1430, highest_placed_rating: 1320, placement_matches_completed: 5,
+    ranking_position: 11, wins: 3, losses: 1, draws: 2, matches_played: 6, current_win_streak: 1,
+    longest_win_streak: 3, net_ranked_coins: -40,
+  }, error: null });
+
+  fireEvent.click(screen.getByRole('button', { name: 'Leaderboard' }));
+  await settle();
+  const stats = screen.getByRole('region', { name: 'Your ranked stats' });
+  expect(within(stats).getByText('#11')).toBeTruthy();
+  expect(within(stats).getByText('1,430 RP')).toBeTruthy();
+  expect(within(stats).getByText('50%')).toBeTruthy();
+  expect(within(stats).getByText('-40 MC')).toBeTruthy();
+  expect(within(stats).queryByText('Diamond')).toBeNull();
+  expect(screen.getByRole('list').children.length).toBe(10);
+  expect(screen.queryByText('Me', { selector: 'li p' })).toBeNull();
+
+  fireEvent.click(screen.getByRole('button', { name: 'Next' }));
+  await settle();
+  expect(screen.getByText('Page 2')).toBeTruthy();
+  expect(within(screen.getByRole('list')).getByText('You')).toBeTruthy();
+  expect(within(stats).getByText('#11')).toBeTruthy();
+  expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Next' }).disabled).toBe(true);
+  expect(mocks.rpc).toHaveBeenCalledWith('get_ranked_leaderboard', { page_size: 11, page_offset: 10 });
+});
+
+it('pages history and resets to page one when filtering legacy results', async () => {
+  await renderLobby();
+  const date = '2026-12-01T06:16:00Z';
+  const ranked = { match_id: 'rated-1', mode: 'ranked', state: 'forfeited', opponent_name: 'Rated rival',
+    played_at: date, player_score: 2, opponent_score: 1, outcome: 'forfeit_win', rating_delta: 16, coin_delta: 25 };
+  const legacy = { ...ranked, match_id: 'archive', opponent_name: 'Legacy opponent', mode: 'legacy',
+    outcome: 'win', state: 'completed', rating_delta: null, coin_delta: null };
+  mocks.rpc.mockImplementation(async (_name: string, args: { page_offset: number; mode_filter: string | null; outcome_filter: string | null }) => ({
+    data: args.outcome_filter === 'cancelled' ? [] : args.mode_filter === 'legacy' || args.page_offset === 10 ? [legacy]
+      : [...Array.from({ length: 10 }, (_, index) => ({ ...ranked, match_id: `rated${index}` })), legacy],
+    error: null,
+  }));
+
+  fireEvent.click(screen.getByRole('button', { name: 'Battle History' }));
+  await settle();
+  const history = screen.getByRole('region', { name: 'Battle History' });
+  const first = within(history).getAllByRole('listitem')[0];
+  expect(within(first).getByText('Win by forfeit')).toBeTruthy();
+  expect(within(first).getByText('+16 RP')).toBeTruthy();
+  expect(within(first).getByText('+25 MC')).toBeTruthy();
+  expect(first.querySelector('time')?.getAttribute('datetime')).toBe(date);
+  fireEvent.click(within(history).getByRole('button', { name: 'Next' }));
+  await settle();
+  const archived = within(history).getByRole('listitem');
+  expect(within(archived).getByText('Legacy')).toBeTruthy();
+  expect(within(archived).getAllByText('—')).toHaveLength(2);
+  fireEvent.change(within(history).getByRole('combobox', { name: 'Battle mode' }), { target: { value: 'legacy' } });
+  fireEvent.change(within(history).getByRole('combobox', { name: 'Result' }), { target: { value: 'cancelled' } });
+  await settle();
+  expect(within(history).getByText('No battles match these filters.')).toBeTruthy();
+  expect(mocks.rpc).toHaveBeenLastCalledWith('get_battle_history', {
+    page_size: 11, page_offset: 0, mode_filter: 'legacy', outcome_filter: 'cancelled',
+  });
 });
 
 it('shows a deduplicated online-user count above the lobby shortcuts', async () => {
