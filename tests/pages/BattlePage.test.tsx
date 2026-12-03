@@ -39,7 +39,10 @@ vi.mock('../../src/contexts/AuthContext', () => {
 });
 vi.mock('../../src/contexts/LanguageContext', () => ({ useLanguage: () => ({ language: 'en' }) }));
 vi.mock('../../src/components/Layout', () => ({ default: ({ children }: { children: React.ReactNode }) => <div>{children}</div> }));
-vi.mock('../../src/components/QuestionMedia', () => ({ QuestionImage: () => null, AnswerChoiceContent: () => <span>Answer A</span> }));
+vi.mock('../../src/components/QuestionMedia', () => ({
+  QuestionImage: () => null,
+  AnswerChoiceContent: ({ choice }: { choice: { choice_text: string } }) => <span>{choice.choice_text}</span>,
+}));
 vi.mock('../../src/lib/points', () => ({
   getPointBalance: async () => ({ balance: mocks.balance }),
   createOnlineBattleRoom: mocks.create, joinOnlineBattleRoom: mocks.join, cancelOnlineBattleRoom: mocks.cancel,
@@ -62,7 +65,12 @@ vi.mock('../../src/lib/supabase', () => ({
         : table === 'battle_answers' ? [...mocks.answers] : table === 'questions' ? Array.from({ length: mocks.questionCount }, (_, index) => ({
           id: `q${index + 1}`,
           question_text: 'Test question',
-          answer_choices: [{ id: `a${index + 1}`, choice_text: 'Answer A', sort_order: 0, is_correct: true }],
+          explanation: 'Original explanation',
+          explanation_en: 'English explanation',
+          answer_choices: [
+            { id: `a${index + 1}`, choice_text: 'Answer A', sort_order: 0, is_correct: true },
+            { id: `b${index + 1}`, choice_text: 'Answer B', sort_order: 1, is_correct: false },
+          ],
         })) : [];
       const query = {
         select: () => query, eq: () => query, or: () => query, order: () => query, limit: () => query, in: () => query,
@@ -235,30 +243,104 @@ beforeEach(() => {
 });
 afterEach(() => { vi.useRealTimers(); vi.restoreAllMocks(); });
 
-it('plays and replays a hard training battle at zero balance without online battle writes', async () => {
+async function startTraining(difficulty = 'hard') {
+  fireEvent.change(screen.getByRole('combobox', { name: 'Difficulty' }), { target: { value: difficulty } });
+  fireEvent.click(screen.getByRole('button', { name: 'Training Battle' }));
+  await settle();
+}
+
+function useTrainingClock() {
+  vi.useRealTimers();
+  vi.useFakeTimers({ toFake: ['Date', 'performance', 'setTimeout', 'clearTimeout', 'setInterval', 'clearInterval'] });
+}
+
+it('plays and reviews a hard training battle at zero balance without online battle writes', async () => {
+  useTrainingClock();
   mocks.balance = 0;
   mocks.questionCount = 5;
   vi.spyOn(Math, 'random').mockReturnValue(0.7);
+  const activity = vi.spyOn(window, 'dispatchEvent');
   await renderLobby();
+  mocks.expire.mockClear();
+  mocks.getMatchmaking.mockClear();
+  await startTraining();
 
-  fireEvent.change(screen.getByRole('combobox', { name: 'Difficulty' }), { target: { value: 'hard' } });
-  fireEvent.click(screen.getByRole('button', { name: 'Training Battle' }));
-  await settle();
   expect(screen.getByText('Computer')).toBeTruthy();
-
+  expect(screen.getByText('The computer is thinking…')).toBeTruthy();
   for (let round = 0; round < 5; round += 1) {
     fireEvent.click(screen.getByRole('button', { name: /Answer A/ }));
+    expect(screen.getByRole<HTMLButtonElement>('button', { name: /Answer B/ }).disabled).toBe(true);
+    await tick(5);
+    expect(screen.getByText('The computer is thinking…')).toBeTruthy();
+    expect(screen.queryByText('Correct')).toBeNull();
+    await tick(1);
+    expect(screen.getByText('Correct')).toBeTruthy();
     await tick(1);
   }
-  expect(screen.getByText('You tied with the system.')).toBeTruthy();
+  expect(screen.getByRole('heading', { name: 'Draw' })).toBeTruthy();
+  const review = screen.getByRole('region', { name: 'Review answers' });
+  fireEvent.click(within(review).getByText('Question 1'));
+  expect(within(review).getAllByText('English explanation')).toHaveLength(5);
+  expect(within(review).getAllByText('Correct answer')).toHaveLength(5);
+  expect(within(review).queryByText('Original explanation')).toBeNull();
 
   fireEvent.click(screen.getByRole('button', { name: 'Play again' }));
   await settle();
   expect(screen.getByText('Computer')).toBeTruthy();
+  expect(screen.getByText('1 / 5')).toBeTruthy();
+  expect(screen.queryByRole('region', { name: 'Review answers' })).toBeNull();
   expect(mocks.findMatch).not.toHaveBeenCalled();
   expect(mocks.create).not.toHaveBeenCalled();
   expect(mocks.submit).not.toHaveBeenCalled();
   expect(mocks.complete).not.toHaveBeenCalled();
+  expect(mocks.expire).not.toHaveBeenCalled();
+  expect(mocks.getMatchmaking).not.toHaveBeenCalled();
+  expect(activity.mock.calls.some(([event]) => event.type === PRACTICE_PROGRESS_CHANGED_EVENT)).toBe(false);
+});
+
+it('lets the computer finish first and reviews a timed-out player answer', async () => {
+  useTrainingClock();
+  mocks.questionCount = 5;
+  vi.spyOn(Math, 'random').mockReturnValue(0.5);
+  await renderLobby();
+  await startTraining('easy');
+  await tick(10);
+  expect(screen.getByText('The computer has finished.')).toBeTruthy();
+  expect(screen.getByRole<HTMLButtonElement>('button', { name: /Answer B/ }).disabled).toBe(false);
+  expect(screen.queryByText('Incorrect')).toBeNull();
+  await tick(20);
+  expect(screen.getByText('Unanswered')).toBeTruthy();
+
+  await tick(1);
+  for (let round = 1; round < 5; round += 1) {
+    fireEvent.click(screen.getByRole('button', { name: /Answer B/ }));
+    await tick(11);
+  }
+  const review = screen.getByRole('region', { name: 'Review answers' });
+  const first = within(review).getByText('Question 1').closest('details')!;
+  fireEvent.click(within(first).getByText('Question 1'));
+  expect(within(first).getByText('Your answer').nextElementSibling?.textContent).toBe('Unanswered');
+  expect(within(first).getByText('Computer’s answer').nextElementSibling?.textContent).toBe('Answer B');
+  expect(within(first).getByText('Correct answer').nextElementSibling?.textContent).toBe('Answer A');
+});
+
+it('discards a training round when leaving before the computer answers', async () => {
+  useTrainingClock();
+  mocks.questionCount = 5;
+  vi.spyOn(Math, 'random').mockReturnValue(0.7);
+  await renderLobby();
+  await startTraining();
+  fireEvent.click(screen.getByRole('button', { name: /Answer A/ }));
+  fireEvent.click(screen.getByRole('button', { name: 'Leave Battle' }));
+  await settle();
+  expect(screen.getByText('Battle Rankings')).toBeTruthy();
+  await startTraining();
+  await tick(8);
+  expect(screen.getByText('1 / 5')).toBeTruthy();
+  expect(screen.getByText('The computer has finished.')).toBeTruthy();
+  expect(screen.getByRole<HTMLButtonElement>('button', { name: /Answer A/ }).disabled).toBe(false);
+  expect(mocks.leave).not.toHaveBeenCalled();
+  expect(mocks.submit).not.toHaveBeenCalled();
 });
 
 // ---------------------------------------------------------------- Lobby
