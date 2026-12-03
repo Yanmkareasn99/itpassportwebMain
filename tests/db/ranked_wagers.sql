@@ -171,6 +171,7 @@ BEGIN
   UPDATE public.battle_rooms SET v3_state = 'completed' WHERE id = offer_id;
   PERFORM pg_temp.assert_true((SELECT count(*) = 2 AND sum(rating_delta) = 0 FROM battle_v3.rating_history WHERE match_id = offer_id)
     AND (SELECT count(*) = 2 AND sum(net_change) = 0 FROM battle_v3.battle_escrow WHERE match_id = offer_id AND released_at IS NOT NULL)
+    AND (SELECT balance_before = 100 AND balance_after = 100 FROM battle_v3.battle_escrow WHERE match_id = offer_id AND user_id = creator)
     AND NOT EXISTS (SELECT 1 FROM public.point_ledger WHERE metadata->>'match_id' = offer_id::text), 'a higher balance does not increase the agreed zero-coin offer');
 
   UPDATE public.profile_points SET balance = 2147483647 WHERE user_id IN (creator, opponent);

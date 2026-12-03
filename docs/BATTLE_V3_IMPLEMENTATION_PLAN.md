@@ -234,6 +234,16 @@ The ranked leaderboard RPC returns a paginated RP order for placed players, with
 
 Run `psql -h 127.0.0.1 -p 54322 -U postgres -d postgres -v ON_ERROR_STOP=1 -f tests/db/battle_security.sql` on a local Supabase database. The suite verifies authorization against real PostgreSQL roles and injects an error during the second ranked ledger credit to check that settlement rolls back and retries cleanly. Separate authenticated PostgreSQL sessions confirmed that concurrent settlement requests return the same committed match outcome. A representative upgrade preserved waiting, active and completed legacy rooms, wallet and ledger records, and ranked escrow. [Security integration test](../tests/db/battle_security.sql)
 
+### Phase 12 implementation
+
+The Battle lobby puts Find Match first and shows the player’s avatar, RP, MC, placement or next-rank progress, wins, losses, win rate and current streak. Create Room, Join Room, Training Battle, Leaderboard and Battle History remain reachable from the lobby. Leaderboard and history open previews backed by Phase 11 RPCs. The lobby keeps a resume action for the player’s own legacy rooms. [Battle page](../src/pages/BattlePage.tsx)
+
+The match offer shows both players’ acceptance status and labels the potential changes. The arena displays the shared scores, countdown, round progress and opponent answer status. Sounds are off by default and the toggle is saved on the device. The arena uses visual and text feedback, and rank promotions respect reduced motion and can be dismissed with the keyboard. [Match offer](../src/components/RankedOfferPanel.tsx) · [Online arena](../src/components/OnlineBattleArena.tsx)
+
+Results use the saved RP and wallet snapshots, even if a player earned or spent MC during a match. Older wallet amounts are displayed only when backed by ledger entries. Net MC remains the recorded match change. Completed round review is scoped to participants and loads on demand. Forfeits and cancellations can expose only previously locked rounds. Private results offer a rematch after a completed game, and private and training results carry no economy fields. [Presentation migration](../supabase/migrations/20261203006000_add_battle_presentation.sql) · [Online results](../src/components/OnlineBattleResult.tsx)
+
+Local Chromium checks exercised the lobby, offer, arena, result and review in desktop light mode and mobile dark mode with reduced motion. They checked keyboard focus, the saved sound setting and the standalone PWA manifest. PostgreSQL integration checks covered winner and loser snapshots, zero wagers, private results and review access. The upgrade check preserved wallet and ledger data and recovered historical snapshots where the ledger supported them. [Battle page tests](../tests/pages/BattlePage.test.tsx) · [Round integration tests](../tests/db/synchronized_battle.sql) · [Wager integration tests](../tests/db/ranked_wagers.sql)
+
 ### Phase sequence
 
 | Phase | Scope and verification checkpoint |

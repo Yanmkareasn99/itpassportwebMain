@@ -15,3 +15,16 @@ export function getRankTier(rating: number, placementMatchesCompleted: number): 
   if (placementMatchesCompleted < PLACEMENT_MATCH_COUNT) return 'unranked';
   return RANK_THRESHOLDS.find(({ minimum }) => rating >= minimum)?.tier ?? 'bronze';
 }
+
+export function getRankProgress(rating: number) {
+  const currentIndex = RANK_THRESHOLDS.findIndex(({ minimum }) => rating >= minimum);
+  const nextIndex = (currentIndex === -1 ? RANK_THRESHOLDS.length : currentIndex) - 1;
+  const nextRank = RANK_THRESHOLDS[nextIndex];
+  if (!nextRank) return null;
+  const currentMinimum = RANK_THRESHOLDS[nextIndex + 1]?.minimum ?? 0;
+  return {
+    nextRank: nextRank.tier,
+    pointsNeeded: nextRank.minimum - rating,
+    percent: Math.max(0, Math.floor(100 * (rating - currentMinimum) / (nextRank.minimum - currentMinimum))),
+  };
+}

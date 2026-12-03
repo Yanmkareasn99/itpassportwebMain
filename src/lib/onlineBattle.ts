@@ -8,6 +8,35 @@ interface OnlineBattleQuestion extends QuestionMediaData {
   choices: (ChoiceMediaData & { id: string })[];
 }
 
+export interface BattleParticipant {
+  avatar_url: string | null;
+  rating: number;
+  placements: number;
+}
+
+export interface OnlineBattleSummary {
+  duration_seconds: number;
+  correct: number;
+  incorrect: number;
+  unanswered: number;
+  rp_before: number | null;
+  rp_after: number | null;
+  placements_before: number | null;
+  placements_after: number | null;
+  mc_before: number | null;
+  mc_after: number | null;
+}
+
+export interface BattleReviewRound {
+  round_number: number;
+  question: Omit<OnlineBattleQuestion, 'choices'> & {
+    choices: (ChoiceMediaData & { id: string; is_correct: boolean })[];
+  };
+  player_choice_id: string | null;
+  opponent_choice_id: string | null;
+  explanation: string | null;
+}
+
 export interface OnlineBattleRound {
   match_id: string;
   mode: OnlineBattleMode;
@@ -29,6 +58,9 @@ export interface OnlineBattleRound {
   } | null;
   player_name: string | null;
   opponent_name: string | null;
+  player?: BattleParticipant | null;
+  opponent?: BattleParticipant | null;
+  summary?: OnlineBattleSummary | null;
   player_score: number;
   opponent_score: number;
   outcome: 'win' | 'loss' | 'draw' | null;
@@ -37,6 +69,12 @@ export interface OnlineBattleRound {
   you_reconnect_by: string | null;
   opponent_reconnect_by: string | null;
   termination_reason: 'surrender' | 'prestart_cancelled' | 'disconnect_forfeit' | 'both_disconnected' | 'server_failure' | null;
+}
+
+export function getOnlineBattleReview(matchId: string, language: Language) {
+  return onlineBattleRequest<BattleReviewRound[]>('get_online_battle_review', {
+    target_match_id: matchId, display_language: language,
+  });
 }
 
 export type RoundAnswerError = 'alreadyAnswered' | 'deadlinePassed' | 'roundClosed' | 'questionUnavailable' | 'choiceUnavailable' | 'reconnectExpired';

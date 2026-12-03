@@ -1,40 +1,18 @@
-import { useEffect, useState } from 'react';
+import { Check, Hourglass } from 'lucide-react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { useLanguage } from '../contexts/LanguageContext';
-import { formatCoinAmount, languageLocales, translate } from '../i18n';
-import { isOnlineBattleInProgress, type OnlineBattleRound } from '../lib/onlineBattle';
+import { translate } from '../i18n';
+import { isOnlineBattleInProgress } from '../lib/onlineBattle';
 import { invalidatePracticeQuestionCache } from '../lib/practice';
 import { notifyPracticeProgressChanged } from '../lib/practiceProgressEvents';
+import type { BattleSound } from '../lib/useBattleSound';
 import { useOnlineBattle } from '../lib/useOnlineBattle';
 import { BattleRoundQuestion, BattleScoreboard } from './BattleRound';
+import OnlineBattleResult from './OnlineBattleResult';
 import { AnswerChoiceContent } from './QuestionMedia';
 
 const panel = 'rounded-3xl bg-white p-5 text-indigo-950 ring-1 ring-indigo-100 dark:bg-[#0f1530] dark:text-white dark:ring-indigo-400/20';
 const action = 'rounded-full bg-indigo-600 px-4 py-2.5 text-sm font-semibold text-white focus-visible:outline-indigo-500';
-
-function OnlineBattleResult({ battle, onExit }: { battle: OnlineBattleRound; onExit: () => void }) {
-  const { language } = useLanguage();
-  const title = battle.outcome === 'win' ? 'ui.victory' : battle.outcome === 'loss' ? 'ui.defeat'
-    : battle.outcome === 'draw' ? 'ui.draw' : 'onlineBattle.closed';
-  return (
-    <section className={`${panel} space-y-4 text-center`} aria-labelledby="online-battle-result">
-      <h2 id="online-battle-result" className="text-3xl font-extrabold">{translate(language, title)}</h2>
-      {battle.termination_reason && <p className="text-sm">{translate(language, `battleRecovery.${battle.termination_reason}`)}</p>}
-      <div className="grid grid-cols-2 gap-3 rounded-2xl bg-indigo-50 p-3 dark:bg-white/5">
-        <div><p>{battle.player_name ?? translate(language, 'ui.you')}</p><p className="text-2xl font-bold tabular-nums">{battle.player_score}</p></div>
-        <div><p>{battle.opponent_name ?? translate(language, 'ui.opponent')}</p><p className="text-2xl font-bold tabular-nums">{battle.opponent_score}</p></div>
-      </div>
-      {battle.mode === 'ranked' && (battle.net_mc !== null || battle.net_rp !== null) && (
-        <div className="flex flex-wrap justify-center gap-x-5 gap-y-1 text-sm font-semibold">
-          {battle.net_rp !== null && <p>{translate(language, 'rank.amount', {
-            count: battle.net_rp.toLocaleString(languageLocales[language], { signDisplay: 'exceptZero' }),
-          })}</p>}
-          {battle.net_mc !== null && <p>{formatCoinAmount(language, battle.net_mc, battle.net_mc !== 0)}</p>}
-        </div>
-      )}
-      <button type="button" className={action} onClick={onExit}>{translate(language, 'ui.backLobby')}</button>
-    </section>
-  );
-}
 
 function OnlineBattleExitControls({ countdown, ranked, busy, onConfirm }: {
   countdown: boolean;
@@ -44,20 +22,31 @@ function OnlineBattleExitControls({ countdown, ranked, busy, onConfirm }: {
 }) {
   const { language } = useLanguage();
   const [confirmation, setConfirmation] = useState<'cancel' | 'surrender' | null>(null);
+  const trigger = useRef<HTMLButtonElement>(null);
+  const goBack = useRef<HTMLButtonElement>(null);
+  useEffect(() => { if (confirmation) goBack.current?.focus(); }, [confirmation]);
+
+  function close() {
+    setConfirmation(null);
+    trigger.current?.focus();
+  }
+
   return (
     <div className="space-y-3">
-      <button type="button" disabled={busy} onClick={() => setConfirmation(countdown ? 'cancel' : 'surrender')}
+      <button ref={trigger} type="button" disabled={busy} aria-haspopup="dialog" aria-expanded={confirmation !== null}
+        onClick={() => setConfirmation(countdown ? 'cancel' : 'surrender')}
         className="rounded-full px-4 py-2 text-sm font-semibold text-rose-700 ring-1 ring-rose-200 focus-visible:outline-rose-500 disabled:opacity-50 dark:text-rose-300 dark:ring-rose-800">
         {translate(language, countdown ? 'battleRecovery.cancel' : 'battleRecovery.surrenderAction')}
       </button>
       {confirmation && (
-        <div role="alertdialog" aria-labelledby="battle-exit-confirmation" className={`${panel} space-y-3`}>
+        <div role="alertdialog" aria-labelledby="battle-exit-confirmation" className={`${panel} space-y-3`}
+          onKeyDown={event => { if (event.key === 'Escape') close(); }}>
           <p id="battle-exit-confirmation" className="font-semibold">
             {translate(language, confirmation === 'cancel' ? 'battleRecovery.confirmCancel'
               : ranked ? 'battleRecovery.confirmSurrender' : 'battleRecovery.confirmPrivateSurrender')}
           </p>
           <div className="flex flex-wrap justify-center gap-3">
-            <button type="button" className={action} onClick={() => setConfirmation(null)}>{translate(language, 'ui.goBack')}</button>
+            <button ref={goBack} type="button" className={action} onClick={close}>{translate(language, 'ui.goBack')}</button>
             <button type="button" className="rounded-full bg-rose-700 px-4 py-2 text-sm font-semibold text-white focus-visible:outline-rose-500"
               onClick={() => {
                 onConfirm(confirmation === 'surrender');
@@ -72,12 +61,20 @@ function OnlineBattleExitControls({ countdown, ranked, busy, onConfirm }: {
   );
 }
 
-export default function OnlineBattleArena({ matchId, onExit }: { matchId: string; onExit: () => void }) {
+export default function OnlineBattleArena({ matchId, onExit, onFindAnother, rematch, soundControl, playSound }: {
+  matchId: string;
+  onExit: () => void;
+  onFindAnother: () => void;
+  rematch: ReactNode;
+  soundControl: ReactNode;
+  playSound: (cue: BattleSound) => void;
+}) {
   const { language } = useLanguage();
   const { view, syncFailed, submitting, actionError, answer, surrender, refresh } = useOnlineBattle(matchId, language);
   const battle = view?.battle;
   const phaseEndsAt = battle?.phase_ends_at;
   const [now, setNow] = useState(() => performance.now());
+  const lastPhase = useRef<string>();
 
   useEffect(() => {
     if (!phaseEndsAt) return;
@@ -100,6 +97,22 @@ export default function OnlineBattleArena({ matchId, onExit }: { matchId: string
     notifyPracticeProgressChanged();
   }, [settledRanked]);
 
+  useEffect(() => {
+    if (!battle) return;
+    const current = `${battle.state}:${battle.round_number}`;
+    if (lastPhase.current === current) return;
+    const previous = lastPhase.current;
+    lastPhase.current = current;
+    if (!previous) return;
+    if (battle.round_result) {
+      playSound(battle.your_choice_id && battle.round_result.correct_choice_ids.includes(battle.your_choice_id) ? 'correct' : 'incorrect');
+    } else if (battle.state === 'active') {
+      playSound('start');
+    } else if (!isOnlineBattleInProgress(battle.state)) {
+      playSound(battle.outcome === 'win' ? 'victory' : 'result');
+    }
+  }, [battle, playSound]);
+
   const connectionError = syncFailed && <p role="alert" className="text-sm font-semibold text-rose-700 dark:text-rose-300">{translate(language, 'onlineBattle.syncFailed')}</p>;
   if (!battle) {
     return (
@@ -109,7 +122,13 @@ export default function OnlineBattleArena({ matchId, onExit }: { matchId: string
       </section>
     );
   }
-  if (!isOnlineBattleInProgress(battle.state)) return <OnlineBattleResult battle={battle} onExit={onExit} />;
+  if (!isOnlineBattleInProgress(battle.state)) return (
+    <>
+      <div className="flex justify-end">{soundControl}</div>
+      <OnlineBattleResult battle={battle} onExit={onExit} onFindAnother={onFindAnother}
+        rematch={battle.mode === 'private' && battle.state === 'completed' ? rematch : undefined} />
+    </>
+  );
   const reconnectExpired = !!battle.you_reconnect_by && Date.parse(battle.you_reconnect_by) <= currentTime;
   const opponentSeconds = battle.opponent_reconnect_by ? Math.max(0, Math.ceil((Date.parse(battle.opponent_reconnect_by) - currentTime) / 1000)) : null;
   const presence = (reconnectExpired || opponentSeconds !== null) && (
@@ -120,15 +139,20 @@ export default function OnlineBattleArena({ matchId, onExit }: { matchId: string
     </p>
   );
   const actionMessage = actionError && <p role="alert" className="text-sm font-semibold text-rose-700 dark:text-rose-300">{translate(language, `onlineBattle.${actionError}`)}</p>;
-  const controls = <OnlineBattleExitControls countdown={battle.state === 'countdown'} ranked={battle.mode === 'ranked'} busy={submitting || syncFailed}
-    onConfirm={allowForfeit => void surrender(allowForfeit)} />;
+  const controls = <div className="flex flex-wrap items-start justify-between gap-2">
+    <OnlineBattleExitControls countdown={battle.state === 'countdown'} ranked={battle.mode === 'ranked'} busy={submitting || syncFailed}
+      onConfirm={allowForfeit => void surrender(allowForfeit)} />
+    {soundControl}
+  </div>;
+  const scoreboard = <BattleScoreboard playerName={battle.player_name ?? translate(language, 'ui.you')}
+    opponentName={battle.opponent_name ?? translate(language, 'ui.opponent')} player={battle.player} opponent={battle.opponent}
+    playerScore={battle.player_score} opponentScore={battle.opponent_score}
+    secondsLeft={battle.round_result ? 0 : seconds} roundSeconds={battle.round_seconds}
+    questionNumber={battle.round_number} questionCount={battle.question_count} countdown={battle.state === 'countdown'} />;
   if (battle.state === 'countdown' || !battle.question) {
     return (
-      <section className={`${panel} space-y-4 text-center`}>
-        <p className="text-sm font-semibold">{translate(language, 'onlineBattle.countdown')}</p>
-        <p role="timer" className="text-6xl font-black tabular-nums text-indigo-600 dark:text-indigo-300">
-          {seconds || translate(language, 'onlineBattle.start')}
-        </p>
+      <section className="space-y-4">
+        {scoreboard}
         {connectionError}
         {presence}
         {actionMessage}
@@ -144,21 +168,19 @@ export default function OnlineBattleArena({ matchId, onExit }: { matchId: string
     currentTime - Date.parse(battle.starts_at) < 1000;
   return (
     <div className="space-y-4">
-      <BattleScoreboard playerName={battle.player_name ?? translate(language, 'ui.you')}
-        opponentName={battle.opponent_name ?? translate(language, 'ui.opponent')}
-        playerScore={battle.player_score} opponentScore={battle.opponent_score}
-        secondsLeft={result ? 0 : seconds} roundSeconds={battle.round_seconds}
-        questionNumber={battle.round_number} questionCount={battle.question_count} />
+      {scoreboard}
       {connectionError}
       {presence}
       {actionMessage}
-      {!result && (
-        <p role="status" className="text-center text-sm font-semibold text-slate-600 dark:text-slate-300">
-          {translate(language, showStart ? 'onlineBattle.start' : battle.opponent_submitted ? 'onlineBattle.opponentAnswered'
-            : battle.your_choice_id ? 'onlineBattle.answerLocked' : 'onlineBattle.chooseAnswer')}
-        </p>
-      )}
+      {!result && <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl bg-indigo-50 px-3 py-2 text-sm font-semibold text-indigo-950 dark:bg-indigo-400/10 dark:text-indigo-100">
+        <p role="status">{translate(language, showStart ? 'onlineBattle.start' : battle.your_choice_id ? 'onlineBattle.answerLocked' : 'onlineBattle.chooseAnswer')}</p>
+        {opponentSeconds === null && <p role="status" className="flex items-center gap-1.5">
+          {battle.opponent_submitted ? <Check aria-hidden="true" className="h-4 w-4" /> : <Hourglass aria-hidden="true" className="h-4 w-4" />}
+          {translate(language, battle.opponent_submitted ? 'onlineBattle.opponentAnswered' : 'battleUi.answerPending')}
+        </p>}
+      </div>}
       <BattleRoundQuestion question={battle.question} choices={choices} questionNumber={battle.round_number} revealed={Boolean(result)}
+        focusQuestion
         selectedChoiceId={battle.your_choice_id} locked={syncFailed || reconnectExpired || submitting || Boolean(battle.your_choice_id) || seconds === 0 || Boolean(result)}
         feedback={result && !battle.your_choice_id ? translate(language, 'trainingBattle.unanswered') : undefined}
         onAnswer={choiceId => void answer(choiceId)} />

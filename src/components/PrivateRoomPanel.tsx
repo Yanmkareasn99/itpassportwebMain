@@ -55,6 +55,26 @@ function PrivateRoomEditor({ room, controller, onClose }: { room: PrivateRoom; c
   );
 }
 
+export function PrivateRematchControls({ room, controller }: { room: PrivateRoom; controller: RoomController }) {
+  const { language } = useLanguage();
+  if (!room.rematch_available) return null;
+  return (
+    <div className="space-y-2">
+      <p role="status" className="text-sm">
+        {translate(language, room.you_agreed ? 'privateRoom.waitingForRematch' : room.opponent_agreed ? 'privateRoom.rematchRequested' : 'privateRoom.rematchHelp')}
+      </p>
+      <div className="flex flex-wrap gap-2">
+        {!room.you_agreed && <button type="button" className={primary} disabled={controller.busy} onClick={() => void controller.rematch(room, true)}>
+          {translate(language, room.opponent_agreed ? 'privateRoom.acceptRematch' : 'privateRoom.requestRematch')}
+        </button>}
+        {room.you_agreed !== false && <button type="button" className={secondary} disabled={controller.busy} onClick={() => void controller.rematch(room, false)}>
+          {translate(language, room.you_agreed ? 'privateRoom.withdrawRematch' : 'privateRoom.declineRematch')}
+        </button>}
+      </div>
+    </div>
+  );
+}
+
 export default function PrivateRoomPanel({ room, controller }: { room: PrivateRoom; controller: RoomController }) {
   const { language } = useLanguage();
   const [editing, setEditing] = useState(false);
@@ -141,21 +161,7 @@ export default function PrivateRoomPanel({ room, controller }: { room: PrivateRo
           {completed && (
             <>
               <p className="font-semibold">{translate(language, room.draw ? 'ui.draw' : room.you_won ? 'ui.victory' : 'ui.defeat')}</p>
-              {room.rematch_available && (
-                <div className="space-y-2">
-                  <p role="status" className="text-sm">
-                    {translate(language, room.you_agreed ? 'privateRoom.waitingForRematch' : room.opponent_agreed ? 'privateRoom.rematchRequested' : 'privateRoom.rematchHelp')}
-                  </p>
-                  <div className="flex flex-wrap gap-2">
-                    {!room.you_agreed && <button type="button" className={primary} disabled={busy} onClick={() => void controller.rematch(room, true)}>
-                      {translate(language, room.opponent_agreed ? 'privateRoom.acceptRematch' : 'privateRoom.requestRematch')}
-                    </button>}
-                    {room.you_agreed !== false && <button type="button" className={secondary} disabled={busy} onClick={() => void controller.rematch(room, false)}>
-                      {translate(language, room.you_agreed ? 'privateRoom.withdrawRematch' : 'privateRoom.declineRematch')}
-                    </button>}
-                  </div>
-                </div>
-              )}
+              <PrivateRematchControls room={room} controller={controller} />
             </>
           )}
         </>

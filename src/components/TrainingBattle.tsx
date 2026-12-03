@@ -1,11 +1,13 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { ArrowLeft, RotateCcw } from 'lucide-react';
 import { useLanguage } from '../contexts/LanguageContext';
 import { translate } from '../i18n';
 import { getLocalizedExplanation } from '../lib/localizedQuestion';
 import { planComputerAnswer, type TrainingDifficulty } from '../lib/trainingBattle';
+import type { BattleSound } from '../lib/useBattleSound';
 import type { AnswerChoice, Question } from '../types';
 import { BattleRoundQuestion, BattleScoreboard } from './BattleRound';
+import BattleAvatar from './BattleAvatar';
 import { AnswerChoiceContent, QuestionImage } from './QuestionMedia';
 
 interface TrainingMatchProps {
@@ -13,6 +15,8 @@ interface TrainingMatchProps {
   difficulty: TrainingDifficulty;
   seconds: number;
   playerName: string;
+  playerAvatar?: string | null;
+  playSound: (cue: BattleSound) => void;
   loading: boolean;
   onLeave: () => void;
   onReplay: () => void;
@@ -26,16 +30,18 @@ interface RoundResult {
 const frame = 'rounded-3xl bg-white p-5 text-indigo-950 ring-1 ring-indigo-100 dark:bg-[#0f1530] dark:text-white dark:ring-indigo-400/20';
 const secondary = 'inline-flex items-center justify-center gap-2 rounded-full bg-indigo-50 px-4 py-2.5 text-sm font-semibold text-indigo-700 focus-visible:outline-indigo-500 dark:bg-white/10 dark:text-indigo-100';
 
-function TrainingRound({ question, questionNumber, questionCount, difficulty, seconds, playerName, playerScore, computerScore, onAdvance }: {
+function TrainingRound({ question, questionNumber, questionCount, difficulty, seconds, playerName, playerAvatar, playerScore, computerScore, onAdvance, playSound }: {
   question: Question;
   questionNumber: number;
   questionCount: number;
   difficulty: TrainingDifficulty;
   seconds: number;
   playerName: string;
+  playerAvatar?: string | null;
   playerScore: number;
   computerScore: number;
   onAdvance: (result: RoundResult) => void;
+  playSound: (cue: BattleSound) => void;
 }) {
   const { language } = useLanguage();
   const [schedule] = useState(() => {
@@ -52,6 +58,7 @@ function TrainingRound({ question, questionNumber, questionCount, difficulty, se
   const playerFinished = playerChoice !== null || secondsLeft === 0;
   const computerFinished = now >= schedule.computerAt;
   const revealed = playerFinished && computerFinished;
+  const sounded = useRef(false);
 
   useEffect(() => {
     if (revealed) return;
@@ -71,6 +78,14 @@ function TrainingRound({ question, questionNumber, questionCount, difficulty, se
 
   useEffect(() => {
     if (!revealed) return;
+    if (!sounded.current) {
+      sounded.current = true;
+      playSound(playerChoice?.is_correct ? 'correct' : 'incorrect');
+    }
+  }, [playSound, playerChoice, revealed]);
+
+  useEffect(() => {
+    if (!revealed) return;
     const advance = window.setTimeout(() => onAdvance({ playerChoice, computerChoice: schedule.computerChoice }), 1000);
     return () => window.clearTimeout(advance);
   }, [onAdvance, playerChoice, revealed, schedule.computerChoice]);
@@ -85,7 +100,7 @@ function TrainingRound({ question, questionNumber, questionCount, difficulty, se
   return (
     <>
       <BattleScoreboard playerName={playerName} opponentName={computerName} questionNumber={questionNumber}
-        questionCount={questionCount} roundSeconds={seconds} secondsLeft={secondsLeft}
+        questionCount={questionCount} roundSeconds={seconds} secondsLeft={secondsLeft} player={{ avatar_url: playerAvatar }} computer
         playerScore={playerScore + Number(revealed && Boolean(playerChoice?.is_correct))}
         opponentScore={computerScore + Number(revealed && Boolean(schedule.computerChoice?.is_correct))} />
       {!revealed && (
@@ -94,6 +109,7 @@ function TrainingRound({ question, questionNumber, questionCount, difficulty, se
         </p>
       )}
       <BattleRoundQuestion question={question} choices={schedule.choices} questionNumber={questionNumber}
+        focusQuestion
         selectedChoiceId={selectedId} locked={playerFinished} revealed={revealed} onAnswer={answer}
         feedback={translate(language, !playerChoice ? 'trainingBattle.unanswered' : playerChoice.is_correct ? 'ui.correct' : 'trainingBattle.incorrect')} />
     </>
@@ -137,13 +153,25 @@ function TrainingBattleReview({ questions, results }: { questions: Question[]; r
   );
 }
 
-export default function TrainingBattle({ questions, difficulty, seconds, playerName, loading, onLeave, onReplay }: TrainingMatchProps) {
+export default function TrainingBattle({ questions, difficulty, seconds, playerName, playerAvatar, playSound, loading, onLeave, onReplay }: TrainingMatchProps) {
   const { language } = useLanguage();
   const [results, setResults] = useState<RoundResult[]>([]);
-  const recordRound = useCallback((result: RoundResult) => setResults(previous => [...previous, result]), []);
+  const [startedAt] = useState(() => performance.now());
+  const [elapsed, setElapsed] = useState(0);
+  const recordRound = useCallback((result: RoundResult) => {
+    setElapsed(Math.floor((performance.now() - startedAt) / 1000));
+    setResults(previous => [...previous, result]);
+  }, [startedAt]);
   const playerScore = results.filter(round => round.playerChoice?.is_correct).length;
   const computerScore = results.filter(round => round.computerChoice?.is_correct).length;
   const question = questions[results.length];
+  const playedResult = useRef(false);
+  useEffect(() => {
+    if (!question && results.length && !playedResult.current) {
+      playedResult.current = true;
+      playSound(playerScore > computerScore ? 'victory' : 'result');
+    }
+  }, [computerScore, playSound, playerScore, question, results.length]);
 
   if (question) {
     return (
@@ -152,7 +180,8 @@ export default function TrainingBattle({ questions, difficulty, seconds, playerN
           <button type="button" className={secondary} onClick={onLeave}>{translate(language, 'ui.leaveBattle')}</button>
         </div>
         <TrainingRound key={results.length} question={question} questionNumber={results.length + 1} questionCount={questions.length}
-          difficulty={difficulty} seconds={seconds} playerName={playerName} playerScore={playerScore} computerScore={computerScore} onAdvance={recordRound} />
+          difficulty={difficulty} seconds={seconds} playerName={playerName} playerAvatar={playerAvatar} playSound={playSound}
+          playerScore={playerScore} computerScore={computerScore} onAdvance={recordRound} />
       </>
     );
   }
@@ -162,9 +191,12 @@ export default function TrainingBattle({ questions, difficulty, seconds, playerN
     <>
       <section className={`${frame} space-y-4 text-center`}>
         <h2 className="text-3xl font-extrabold">{translate(language, outcome)}</h2>
-        <div className="grid grid-cols-2 gap-3 rounded-2xl bg-indigo-50 p-3 text-sm dark:bg-white/5">
-          <div><p>{playerName}</p><p className="text-2xl font-bold tabular-nums text-indigo-700 dark:text-indigo-300">{playerScore} / {questions.length}</p></div>
-          <div><p>{translate(language, 'trainingBattle.computer')}</p><p className="text-2xl font-bold tabular-nums text-sky-700 dark:text-sky-300">{computerScore} / {questions.length}</p></div>
+        <p className="text-sm font-semibold tabular-nums">{translate(language, 'battleUi.duration')} {Math.floor(elapsed / 60)}:{String(elapsed % 60).padStart(2, '0')}</p>
+        <div className="grid grid-cols-2 gap-3 rounded-2xl bg-[#151c3b] p-4 text-sm text-white">
+          <div><BattleAvatar url={playerAvatar} className="mx-auto mb-2 h-10 w-10" /><p className="break-words font-semibold">{playerName}</p>
+            <p className="text-2xl font-bold tabular-nums text-cyan-200">{playerScore} / {questions.length}</p></div>
+          <div><BattleAvatar computer className="mx-auto mb-2 h-10 w-10" /><p className="break-words font-semibold">{translate(language, 'trainingBattle.computer')}</p>
+            <p className="text-2xl font-bold tabular-nums text-violet-200">{computerScore} / {questions.length}</p></div>
         </div>
         <div className="flex flex-wrap justify-center gap-2">
           <button type="button" className={secondary} onClick={onLeave}>
