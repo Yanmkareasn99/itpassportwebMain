@@ -7,6 +7,7 @@ import { AuthProvider, useAuth } from './contexts/AuthContext';
 import { NotificationProvider } from './contexts/NotificationContext';
 import FirstLoginGuide from './components/FirstLoginGuide';
 import { isSupabaseEnabled, supabase } from './lib/supabase';
+import { getActiveOnlineBattle } from './lib/onlineBattle';
 import type { BattleRoom, Page, Question } from './types';
 
 const AIChatPage = lazy(() => import('./pages/AIChatPage'));
@@ -208,24 +209,37 @@ export function ActiveBattleRedirector() {
   const userId = user?.id;
 
   useEffect(() => {
-    if (!isSupabaseEnabled || !userId) return;
-
-    void supabase
-      .from('battle_rooms')
-      .select('*')
-      .eq('creator_id', userId)
-      .eq('status', 'active')
-      .order('created_at', { ascending: false })
-      .limit(1)
-      .maybeSingle()
-      .then(({ data, error }) => {
-        if (error) {
-          console.warn('Failed to check active battle:', error.message);
+    if (!isSupabaseEnabled || !userId || location.pathname === '/battle') return;
+    let current = true;
+    let checking = false;
+    async function check() {
+      if (checking) return;
+      checking = true;
+      try {
+        const managed = await getActiveOnlineBattle().catch(() => null);
+        if (!current) return;
+        if (managed?.match_id) {
+          navigate('/battle');
           return;
         }
-        const room = data as BattleRoom | null;
-        if (room?.opponent_id && location.pathname !== '/battle') navigate('/battle');
-      });
+        const { data, error } = await supabase.from('battle_rooms').select('*')
+          .eq('creator_id', userId).eq('status', 'active')
+          .order('created_at', { ascending: false }).limit(1).maybeSingle();
+        if (current && !error && (data as BattleRoom | null)?.opponent_id) navigate('/battle');
+      } catch {
+        // A later focus or network event rechecks the server.
+      } finally {
+        checking = false;
+      }
+    }
+    void check();
+    window.addEventListener('online', check);
+    window.addEventListener('focus', check);
+    return () => {
+      current = false;
+      window.removeEventListener('online', check);
+      window.removeEventListener('focus', check);
+    };
   }, [location.pathname, navigate, userId]);
 
   useEffect(() => {

@@ -1,18 +1,19 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { Language } from '../i18n';
 import {
-  getOnlineBattleRound, isOnlineBattleInProgress, submitOnlineRoundAnswer, type OnlineBattleRound, type RoundAnswerError,
+  getOnlineBattleRound, isOnlineBattleInProgress, submitOnlineRoundAnswer, surrenderOnlineBattle,
+  type OnlineBattleRound, type RoundAnswerError,
 } from './onlineBattle';
 import { supabase } from './supabase';
 
 export function useOnlineBattle(matchId: string, language: Language) {
   const [view, setView] = useState<{ battle: OnlineBattleRound; localTime: number } | null>(null);
   const [syncFailed, setSyncFailed] = useState(false);
-  const [answerError, setAnswerError] = useState<RoundAnswerError | 'submitFailed' | null>(null);
+  const [actionError, setActionError] = useState<RoundAnswerError | 'battleStarted' | 'submitFailed' | 'surrenderFailed' | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const latest = useRef<OnlineBattleRound | null>(null);
   const fetchInFlight = useRef<Promise<void> | null>(null);
-  const submittingAnswer = useRef(false);
+  const actionPending = useRef(false);
   const session = useRef(0);
 
   const publish = useCallback((battle: OnlineBattleRound) => {
@@ -25,7 +26,7 @@ export function useOnlineBattle(matchId: string, language: Language) {
   }, []);
 
   const refresh = useCallback(() => {
-    if (fetchInFlight.current || submittingAnswer.current) return;
+    if (fetchInFlight.current || actionPending.current) return;
     const generation = session.current;
     const request = getOnlineBattleRound(matchId, language).then(battle => {
       if (generation === session.current) publish(battle);
@@ -49,41 +50,57 @@ export function useOnlineBattle(matchId: string, language: Language) {
       }, refresh)
       .subscribe(status => { if (status === 'SUBSCRIBED') refresh(); });
     window.addEventListener('online', refresh);
+    const offline = () => setSyncFailed(true);
+    window.addEventListener('offline', offline);
     window.addEventListener('focus', refresh);
     document.addEventListener('visibilitychange', refresh);
     return () => {
       session.current += 1;
       fetchInFlight.current = null;
-      submittingAnswer.current = false;
+      actionPending.current = false;
       window.clearInterval(timer);
       window.removeEventListener('online', refresh);
+      window.removeEventListener('offline', offline);
       window.removeEventListener('focus', refresh);
       document.removeEventListener('visibilitychange', refresh);
       void supabase.removeChannel(channel);
     };
   }, [inProgress, matchId, refresh]);
 
-  async function answer(choiceId: string) {
-    const current = latest.current;
-    if (submittingAnswer.current || current?.state !== 'active' || !current.question || current.your_choice_id) return;
-    submittingAnswer.current = true;
+  async function perform(
+    request: () => Promise<{ battle: OnlineBattleRound; error: RoundAnswerError | 'battleStarted' | null }>,
+    fallback: 'submitFailed' | 'surrenderFailed',
+  ) {
+    if (actionPending.current) return;
+    actionPending.current = true;
     setSubmitting(true);
-    setAnswerError(null);
+    setActionError(null);
     const generation = session.current;
     try {
-      const { battle, error } = await submitOnlineRoundAnswer(matchId, current.question.id, choiceId, language);
+      const { battle, error } = await request();
       if (generation !== session.current) return;
       publish(battle);
-      setAnswerError(error);
+      setActionError(error);
     } catch {
-      if (generation === session.current) setAnswerError('submitFailed');
+      if (generation === session.current) setActionError(fallback);
     } finally {
       if (generation === session.current) {
-        submittingAnswer.current = false;
+        actionPending.current = false;
         setSubmitting(false);
       }
     }
   }
 
-  return { view, submitting, syncFailed, answerError, answer, refresh };
+  function answer(choiceId: string) {
+    const current = latest.current;
+    if (current?.state !== 'active' || !current.question || current.your_choice_id) return;
+    const questionId = current.question.id;
+    return perform(() => submitOnlineRoundAnswer(matchId, questionId, choiceId, language), 'submitFailed');
+  }
+
+  function surrender(allowForfeit: boolean) {
+    return perform(() => surrenderOnlineBattle(matchId, allowForfeit, language), 'surrenderFailed');
+  }
+
+  return { view, submitting, syncFailed, actionError, answer, surrender, refresh };
 }
