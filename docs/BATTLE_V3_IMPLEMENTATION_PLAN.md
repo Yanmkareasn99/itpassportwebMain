@@ -172,6 +172,16 @@ The lobby displays elapsed time, rating range, rank and the match offer. At 60 s
 
 Run `psql -h 127.0.0.1 -p 54322 -U postgres -d postgres -v ON_ERROR_STOP=1 -f tests/db/ranked_matchmaking.sql` on a local Supabase database. Separate authenticated connections in isolated PostgreSQL 17.12 confirmed that competing requests create one offer, that either cancellation or acceptance can win safely, and that escrow is held only for the match that activates. A representative upgrade preserved and successfully drained an existing legacy queue entry. [Matchmaking integration test](../tests/db/ranked_matchmaking.sql)
 
+### Phase 7 implementation
+
+Create Room lets the host choose 5, 10, 15, or 20 questions, a 15-, 30-, or 60-second limit per question, and one subject or a mix. The server stores the settings and a shared canonical question set. Guests join by code, and existing legacy battles remain available to their own participants through the lobby. [Battle lobby](../src/pages/BattlePage.tsx)
+
+The server generates six characters using cryptographic random bytes and stores a keyed SHA-256 digest in a restricted schema. The host receives the plaintext only when creating a room or generating a replacement. Codes expire after ten minutes of waiting and become unusable after replacement, use, or closure. Five invalid attempts in one minute block further attempts from that account for the rest of the window. Room and invitation data use caller-scoped RPCs. [Private room migration](../supabase/migrations/20261203000000_add_private_battle_rooms.sql)
+
+Both players see the settings, ready states, and informational RP. Only the host can edit the settings or start. Settings changes reset both ready states, and the server checks the settings version when a player marks themselves ready. Leaving as host closes the lobby. Leaving as guest restores a waiting lobby and lets the host issue a fresh invitation. Private rooms use zero MC and create no rating history. The phased admissions flag remains disabled by default. Phase 9 adds synchronized rounds to started matches. [Private room panel](../src/components/PrivateRoomPanel.tsx)
+
+Rematches use separate consent from each player. Bilateral consent creates a new room ID with fresh choices where the catalog permits and clears both ready states. Run `psql -h 127.0.0.1 -p 54322 -U postgres -d postgres -v ON_ERROR_STOP=1 -f tests/db/private_rooms.sql` on a local Supabase database. Independent PostgreSQL 17.12 sessions verified a single guest admission, replacement racing an old code, starting before a late leave, and a single rematch from concurrent consent. The isolated upgrade preserved an existing legacy room and reused a preinstalled `pgcrypto` extension. [Private room integration test](../tests/db/private_rooms.sql)
+
 ### Phase sequence
 
 | Phase | Scope and verification checkpoint |

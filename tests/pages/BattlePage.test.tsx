@@ -4,6 +4,7 @@ import BattlePage from '../../src/pages/BattlePage';
 import { invalidatePracticeQuestionCache } from '../../src/lib/practice';
 import { PRACTICE_PROGRESS_CHANGED_EVENT } from '../../src/lib/practiceProgressEvents';
 import type { RankedMatchOffer } from '../../src/lib/rankedOffers';
+import type { PrivateRoom } from '../../src/lib/privateRooms';
 
 const mocks = vi.hoisted(() => ({
   room: {
@@ -30,7 +31,7 @@ const mocks = vi.hoisted(() => ({
     { ranking_position: 1, user_id: 'alice', name: 'Alice', win_count: 4, correct_answer_count: 100 },
     { ranking_position: 2, user_id: 'me', name: 'Me', win_count: 3, correct_answer_count: 120 },
   ],
-  create: vi.fn(), getMatchmaking: vi.fn(), findMatch: vi.fn(), cancelMatch: vi.fn(), respond: vi.fn(), join: vi.fn(), cancel: vi.fn(), expire: vi.fn(), expireAbandoned: vi.fn(), leave: vi.fn(), rejoin: vi.fn(), abandon: vi.fn(), submit: vi.fn(), complete: vi.fn(), channel: vi.fn(), rpc: vi.fn(),
+  create: vi.fn(), getMatchmaking: vi.fn(), findMatch: vi.fn(), cancelMatch: vi.fn(), respond: vi.fn(), privateRpc: vi.fn(), join: vi.fn(), cancel: vi.fn(), expire: vi.fn(), expireAbandoned: vi.fn(), leave: vi.fn(), rejoin: vi.fn(), abandon: vi.fn(), submit: vi.fn(), complete: vi.fn(), channel: vi.fn(), rpc: vi.fn(),
 }));
 vi.mock('../../src/contexts/AuthContext', () => {
   const auth = { profile: { id: 'me', name: 'Me' } };
@@ -55,18 +56,16 @@ vi.mock('../../src/lib/supabase', () => ({
   isSupabaseEnabled: true,
   supabase: {
     from: (table: string) => {
-      let creatorToExclude: string | undefined;
       const data = () => table === 'battle_rooms'
-        ? creatorToExclude
-          ? mocks.matchRooms.filter(room => room.creator_id !== creatorToExclude)
-          : [{ ...mocks.room }]
+        ? mocks.matchRooms.length ? mocks.matchRooms : [{ ...mocks.room }]
+        : table === 'subjects' ? [{ id: 'tech', name: 'Technology' }]
         : table === 'battle_answers' ? [...mocks.answers] : table === 'questions' ? Array.from({ length: mocks.questionCount }, (_, index) => ({
           id: `q${index + 1}`,
           question_text: 'Test question',
           answer_choices: [{ id: `a${index + 1}`, choice_text: 'Answer A', sort_order: 0, is_correct: true }],
         })) : [];
       const query = {
-        select: () => query, eq: () => query, neq: (_column: string, value: string) => { creatorToExclude = value; return query; }, or: () => query, order: () => query, limit: () => query, in: () => query,
+        select: () => query, eq: () => query, or: () => query, order: () => query, limit: () => query, in: () => query,
         range: () => query,
         single: async () => ({ data: { ...mocks.room }, error: null }),
         then: (resolve: (value: unknown) => void) => Promise.resolve({ data: data(), error: null }).then(resolve),
@@ -81,6 +80,7 @@ vi.mock('../../src/lib/supabase', () => ({
       if (name === 'find_ranked_match') return mocks.findMatch(name, args);
       if (name === 'cancel_ranked_matchmaking') return mocks.cancelMatch(name, args);
       if (name === 'respond_to_ranked_offer') return mocks.respond(name, args);
+      if (name.includes('_private_')) return mocks.privateRpc(name, args);
       return mocks.rpc(name, args);
     },
   },
@@ -119,35 +119,45 @@ function offerStatus(offer = rankedOffer()) {
   return { status: offer.state === 'active' ? 'active' : 'offer', search_id: 'search-1', heartbeat_seconds: 5, offer };
 }
 
-// "1 vs 1 Battle" tile -> create-room dialog. Waits for the balance to load first,
-// otherwise the default wager (50) is treated as insufficient.
 async function openCreateRoom() {
   await renderLobby();
-  fireEvent.click(screen.getByRole('button', { name: /1 vs 1 Battle/ }));
-  await flush();
+  fireEvent.click(screen.getByRole('button', { name: 'Create Room' }));
+  await settle();
   return screen.getByRole('dialog');
 }
 
-// "Join" tile -> room-code dialog -> type the code -> press Join.
 async function openJoinByCode(code: string) {
-  fireEvent.click(screen.getByRole('button', { name: /Enter room code/ }));
+  fireEvent.click(screen.getByRole('button', { name: 'Join Room' }));
   await flush();
   const dialog = screen.getByRole('dialog');
-  fireEvent.change(within(dialog).getByPlaceholderText(/room code/i), { target: { value: code } });
-  fireEvent.click(within(dialog).getByRole('button', { name: 'Join' }));
+  fireEvent.change(within(dialog).getByLabelText('Invitation code'), { target: { value: code } });
+  fireEvent.click(within(dialog).getByRole('button', { name: 'Join Room' }));
   await settle();
 }
 
-// Opens an existing room. The creator is picked up automatically from the lobby once the
-// room is active; the opponent has to enter the room code.
+async function openLegacyRoom() {
+  fireEvent.click(screen.getByRole('button', { name: 'Resume' }));
+  await settle();
+}
+
 async function resume() {
   mocks.room.status = 'active';
   await renderLobby();
-  if (mocks.room.creator_id !== 'me') {
-    await openJoinByCode('room-1');
-  }
+  if (mocks.room.creator_id !== 'me') await openLegacyRoom();
   await settle();
 }
+
+function privateRoom(overrides: Partial<PrivateRoom> = {}): PrivateRoom {
+  return {
+    room_id: 'private-1', version: 'version-1', state: 'private_room_waiting', is_host: true,
+    question_count: 5, seconds_per_question: 30, subject_id: null, subject_name: null, invite_id: 'issue-1',
+    host: { name: 'Host Name', avatar_url: null, rating: 1000, placements: 0, ready: false, score: 0 },
+    guest: null, draw: false, you_won: null, you_agreed: null, opponent_agreed: null, rematch_available: false,
+    ...overrides,
+  };
+}
+
+const guest = { name: 'Guest Name', avatar_url: null, rating: 1020, placements: 1, ready: false, score: 0 };
 
 beforeEach(() => {
   vi.useFakeTimers();
@@ -197,6 +207,7 @@ beforeEach(() => {
   mocks.getMatchmaking.mockResolvedValue({ data: { status: 'idle' }, error: null });
   mocks.findMatch.mockResolvedValue({ data: searching(), error: null });
   mocks.cancelMatch.mockResolvedValue({ data: { status: 'idle' }, error: null });
+  mocks.privateRpc.mockResolvedValue({ data: null, error: null });
   mocks.join.mockImplementation(async () => {
     mocks.room.opponent_id = 'me';
     mocks.room.status = 'active';
@@ -301,10 +312,11 @@ it('shows a deduplicated online-user count above the rankings', async () => {
 });
 
 describe('lobby dialogs', () => {
-  it('opens the create-room dialog from the 1 vs 1 Battle tile', async () => {
+  it('opens the private-room setup from the Create Room button', async () => {
     const dialog = await openCreateRoom();
     expect(within(dialog).getByRole('button', { name: /Create Room/ })).toBeTruthy();
-    expect(within(dialog).getByLabelText('Question count (1-20)')).toBeTruthy();
+    expect(within(dialog).getByLabelText('Question count')).toBeTruthy();
+    expect(within(dialog).queryByLabelText(/wager/i)).toBeNull();
   });
 
 
@@ -431,102 +443,186 @@ describe('lobby dialogs', () => {
   });
 
 
-  it('opens the room-code dialog from the Join tile', async () => {
+
+  it('validates the code length and closes the dialog on request', async () => {
     await renderLobby();
-    fireEvent.click(screen.getByRole('button', { name: /Enter room code/ }));
+    fireEvent.click(screen.getByRole('button', { name: 'Join Room' }));
     await flush();
     const dialog = screen.getByRole('dialog');
-    expect(within(dialog).getByPlaceholderText(/room code/i)).toBeTruthy();
-    expect((within(dialog).getByRole('button', { name: 'Join' }) as HTMLButtonElement).disabled).toBe(true);
-  });
-
-  it('closes the dialog with the Close button', async () => {
-    await openCreateRoom();
-    fireEvent.click(screen.getByRole('button', { name: 'Close' }));
-    await flush();
+    expect(within(dialog).getByLabelText('Invitation code')).toBeTruthy();
+    expect(within(dialog).getByRole<HTMLButtonElement>('button', { name: 'Join Room' }).disabled).toBe(true);
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Close' }));
     expect(screen.queryByRole('dialog')).toBeNull();
   });
 
-  it('shows an error when no room matches the code', async () => {
+  it('shows a generic invalid-code error and a localized throttle response', async () => {
+    mocks.privateRpc.mockImplementation(async (name: string) => ({
+      data: name === 'join_private_room' ? { error: 'invalidCode' } : null, error: null,
+    }));
     await renderLobby();
-    fireEvent.click(screen.getByRole('button', { name: /Enter room code/ }));
-    await flush();
+    await openJoinByCode('zzz999');
     const dialog = screen.getByRole('dialog');
-    fireEvent.change(within(dialog).getByPlaceholderText(/room code/i), { target: { value: 'zzz' } });
-    fireEvent.click(within(dialog).getByRole('button', { name: 'Join' }));
-    await flush();
-    expect(within(screen.getByRole('dialog')).getByRole('alert')).toBeTruthy();
+    expect(within(dialog).getByRole('alert').textContent).toBe('This invitation code is invalid or has expired.');
+    mocks.privateRpc.mockResolvedValueOnce({ data: { error: 'rateLimited', retry_after_seconds: 45 }, error: null });
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Join Room' }));
+    await settle();
+    expect(within(dialog).getByRole('alert').textContent).toBe('Too many invalid attempts. Try again in 45s.');
     expect(mocks.join).not.toHaveBeenCalled();
   });
 
-  it("joins another player's waiting room by code", async () => {
-    mocks.room.status = 'waiting';
-    mocks.room.creator_id = 'them';
-    mocks.room.opponent_id = null;
+  it('joins by a normalized six-character code and gives a guest readiness controls', async () => {
+    const joined = privateRoom({ state: 'ready', is_host: false, invite_id: null, guest });
+    mocks.privateRpc.mockImplementation(async (name: string) => ({
+      data: name === 'join_private_room' ? { room: joined } : null, error: null,
+    }));
     await renderLobby();
-    await openJoinByCode('room-1');
-    expect(mocks.join).toHaveBeenCalledWith('room-1');
+    await openJoinByCode('abc234');
+    expect(mocks.privateRpc).toHaveBeenCalledWith('join_private_room', { invitation_code: 'ABC234' });
+    expect(screen.getByText('Host Name')).toBeTruthy();
+    expect(screen.getByText('Guest Name')).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Start battle' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Edit settings' })).toBeNull();
+    expect(screen.queryByText('Invitation code')).toBeNull();
+
+    mocks.privateRpc.mockResolvedValueOnce({ data: { ...joined, guest: { ...guest, ready: true } }, error: null });
+    fireEvent.click(screen.getByRole('button', { name: 'Mark ready' }));
+    await settle();
+    expect(mocks.privateRpc).toHaveBeenCalledWith('set_private_room_ready', {
+      target_room_id: 'private-1', expected_version: 'version-1', player_ready: true,
+    });
+    expect(screen.getByRole('button', { name: 'Mark not ready' })).toBeTruthy();
   });
 });
 
-// ---------------------------------------------------------------- Create room
+describe('private rooms', () => {
+  it('creates a private room with selected rules at zero coins and offers to copy the host code', async () => {
+    mocks.balance = 0;
+    const dialog = await openCreateRoom();
+    fireEvent.change(within(dialog).getByLabelText('Question count'), { target: { value: '10' } });
+    fireEvent.change(within(dialog).getByLabelText('Time per question'), { target: { value: '60' } });
+    fireEvent.change(within(dialog).getByLabelText('Subject'), { target: { value: 'tech' } });
+    mocks.privateRpc.mockResolvedValueOnce({ data: { room: privateRoom({
+      question_count: 10, seconds_per_question: 60, subject_id: 'tech', subject_name: 'Technology',
+    }), code: 'ABC234' }, error: null });
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Create Room' }));
+    await settle();
+    expect(mocks.privateRpc).toHaveBeenCalledWith('create_private_room', {
+      question_count: 10, seconds_per_question: 60, subject_id: 'tech',
+    });
+    expect(mocks.create).not.toHaveBeenCalled();
+    expect(screen.getByText('ABC234')).toBeTruthy();
+    expect(screen.getByText('Technology')).toBeTruthy();
+    const clipboard = Object.getOwnPropertyDescriptor(navigator, 'clipboard');
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText } });
+    try {
+      fireEvent.click(screen.getByRole('button', { name: 'Copy code' }));
+      await settle();
+      expect(writeText).toHaveBeenCalledWith('ABC234');
+      expect(screen.getByText('Code copied.')).toBeTruthy();
+    } finally {
+      if (clipboard) Object.defineProperty(navigator, 'clipboard', clipboard);
+      else Reflect.deleteProperty(navigator, 'clipboard');
+    }
+  });
 
-it('sends the chosen question count and time when creating a room', async () => {
-  const dialog = await openCreateRoom();
-  fireEvent.change(within(dialog).getByLabelText('Question count (1-20)'), { target: { value: '7' } });
-  fireEvent.change(within(dialog).getByLabelText('Seconds per question (5-300)'), { target: { value: '45' } });
-  fireEvent.click(within(dialog).getByRole('button', { name: /Create Room/ }));
-  await flush();
-  expect(mocks.create).toHaveBeenCalledWith(50, 7, 45);
+  it('guards concurrent private-room creation submissions', async () => {
+    let resolveCreate!: (value: { data: { room: PrivateRoom; code: string }; error: null }) => void;
+    const dialog = await openCreateRoom();
+    mocks.privateRpc.mockReturnValueOnce(new Promise(resolve => { resolveCreate = resolve; }));
+    const button = within(dialog).getByRole('button', { name: 'Create Room' });
+    fireEvent.click(button);
+    fireEvent.click(button);
+    await flush();
+    expect(mocks.privateRpc.mock.calls.filter(([name]) => name === 'create_private_room')).toHaveLength(1);
+    await act(async () => { resolveCreate({ data: { room: privateRoom(), code: 'ABC234' }, error: null }); });
+    expect(screen.getByText('ABC234')).toBeTruthy();
+  });
+
+  it('lets a returning host issue a replacement code, then hides it when a guest joins', async () => {
+    const waiting = privateRoom();
+    mocks.privateRpc.mockResolvedValue({ data: waiting, error: null });
+    await renderLobby();
+    expect(screen.queryByRole('button', { name: 'Copy code' })).toBeNull();
+    expect(screen.getByText('Generate a new invitation code to invite a guest.')).toBeTruthy();
+    const rotated = { ...waiting, invite_id: 'issue-2' };
+    mocks.privateRpc.mockResolvedValueOnce({ data: { room: rotated, code: 'XYZ789' }, error: null });
+    fireEvent.click(screen.getByRole('button', { name: 'Generate code' }));
+    await settle();
+    expect(mocks.privateRpc).toHaveBeenCalledWith('regenerate_private_room_code', { target_room_id: 'private-1' });
+    expect(screen.getByText('XYZ789')).toBeTruthy();
+
+    mocks.privateRpc.mockResolvedValue({ data: { ...rotated, guest, state: 'ready', invite_id: null }, error: null });
+    await tick(2);
+    expect(screen.queryByText('XYZ789')).toBeNull();
+    expect(screen.getByText('Guest Name')).toBeTruthy();
+  });
+
+  it('refreshes the readiness flags on a settings change and starts only when both players are ready', async () => {
+    const initial = privateRoom({ state: 'ready', invite_id: null, guest: { ...guest, ready: true } });
+    mocks.privateRpc.mockResolvedValue({ data: initial, error: null });
+    await renderLobby();
+    expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Start battle' }).disabled).toBe(true);
+    fireEvent.click(screen.getByRole('button', { name: 'Edit settings' }));
+    await settle();
+    fireEvent.change(screen.getByLabelText('Time per question'), { target: { value: '15' } });
+    const saved = { ...initial, version: 'version-2', seconds_per_question: 15, guest };
+    mocks.privateRpc.mockResolvedValueOnce({ data: saved, error: null });
+    fireEvent.click(screen.getByRole('button', { name: 'Save settings' }));
+    await settle();
+    expect(mocks.privateRpc).toHaveBeenCalledWith('update_private_room', {
+      target_room_id: 'private-1', expected_version: 'version-1', question_count: 5, seconds_per_question: 15, subject_id: null,
+    });
+    expect(screen.getAllByText('Not ready')).toHaveLength(2);
+    expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Start battle' }).disabled).toBe(true);
+
+    const bothReady = { ...saved, host: { ...saved.host, ready: true }, guest: { ...guest, ready: true } };
+    mocks.privateRpc.mockResolvedValue({ data: bothReady, error: null });
+    await tick(2);
+    mocks.privateRpc.mockResolvedValueOnce({ data: { ...bothReady, state: 'active' }, error: null });
+    fireEvent.click(screen.getByRole('button', { name: 'Start battle' }));
+    await settle();
+    expect(mocks.privateRpc).toHaveBeenCalledWith('start_private_room', { target_room_id: 'private-1', expected_version: 'version-2' });
+    expect(screen.getByText('Battle started.')).toBeTruthy();
+  });
+
+  it('shows a private result and enters a new lobby only after rematch consent', async () => {
+    const result = privateRoom({ state: 'completed', guest, invite_id: null, draw: true, rematch_available: true, opponent_agreed: true });
+    mocks.privateRpc.mockResolvedValue({ data: result, error: null });
+    await renderLobby();
+    expect(screen.getByText('Private battle result')).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Accept rematch' })).toBeTruthy();
+    const next = privateRoom({ room_id: 'private-2', state: 'ready', guest, invite_id: null });
+    mocks.privateRpc.mockResolvedValueOnce({ data: next, error: null });
+    fireEvent.click(screen.getByRole('button', { name: 'Accept rematch' }));
+    await settle();
+    expect(mocks.privateRpc).toHaveBeenCalledWith('respond_private_rematch', { target_room_id: 'private-1', accept_rematch: true });
+    expect(screen.getByText('Guest Name')).toBeTruthy();
+    expect(screen.queryByText('Private battle result')).toBeNull();
+
+    mocks.privateRpc.mockResolvedValueOnce({ data: null, error: null });
+    fireEvent.click(screen.getByRole('button', { name: 'Leave room' }));
+    await settle();
+    expect(mocks.privateRpc).toHaveBeenCalledWith('leave_private_room', { target_room_id: 'private-2' });
+    expect(screen.getByText('Battle Rankings')).toBeTruthy();
+  });
+
+  it('does not list other players’ waiting legacy rooms', async () => {
+    mocks.matchRooms = [{ ...mocks.room, id: 'stranger-room', creator_id: 'them', opponent_id: null, status: 'waiting' }];
+    await renderLobby();
+    expect(screen.queryByRole('button', { name: 'Resume' })).toBeNull();
+    expect(screen.getByRole('button', { name: 'Join Room' })).toBeTruthy();
+  });
 });
 
-it('creates a room with the custom wager', async () => {
-  const dialog = await openCreateRoom();
-  fireEvent.change(within(dialog).getByLabelText('Wager (MC)'), { target: { value: '75' } });
-  const button = within(dialog).getByRole('button', { name: /Create Room/ });
-  expect(button.textContent).toContain('(75 MC)');
-  fireEvent.click(button);
-  await flush();
-  expect(mocks.create).toHaveBeenCalledWith(75, 5, 30);
-});
-
-it('rejects room creation when the balance is below the selected wager', async () => {
-  mocks.balance = 25;
-  const dialog = await openCreateRoom();
-  fireEvent.change(within(dialog).getByLabelText('Wager (MC)'), { target: { value: '75' } });
-  expect(within(dialog).getByText('Insufficient Manabi Coins')).toBeTruthy();
-  expect((within(dialog).getByRole('button', { name: /Create Room/ }) as HTMLButtonElement).disabled).toBe(true);
-});
-
-it('joins a custom-wager room by code when the user can afford it', async () => {
-  mocks.room.wager_points = 75;
-  mocks.room.creator_id = 'them';
-  mocks.room.opponent_id = null;
-  await renderLobby();
-  await openJoinByCode('room-1');
-  expect(mocks.join).toHaveBeenCalledWith('room-1');
-});
-
-it('guards concurrent create-room submissions', async () => {
-  let resolveCreate: ((room: typeof mocks.room) => void) | undefined;
-  mocks.create.mockImplementationOnce(() => new Promise(resolve => { resolveCreate = resolve; }));
-  const dialog = await openCreateRoom();
-  const button = within(dialog).getByRole('button', { name: /Create Room/ });
-  fireEvent.click(button);
-  fireEvent.click(button);
-  expect(mocks.create).toHaveBeenCalledTimes(1);
-  resolveCreate?.({ ...mocks.room });
-  await flush();
-});
 
 // ---------------------------------------------------------------- Waiting room
 
 describe('waiting room', () => {
   async function createAndWait() {
     mocks.room.status = 'waiting';
-    const dialog = await openCreateRoom();
-    fireEvent.click(within(dialog).getByRole('button', { name: /Create Room/ }));
-    await settle();
+    await renderLobby();
+    await openLegacyRoom();
   }
 
   it('submits exactly one cancellation for repeated refund clicks', async () => {
@@ -552,12 +648,12 @@ describe('waiting room', () => {
     expect(mocks.expire).toHaveBeenCalled();
   });
 
-  it('can go back into the same waiting room by entering its code', async () => {
+  it('can resume the same owned legacy waiting room', async () => {
     await createAndWait();
     fireEvent.click(screen.getByRole('button', { name: 'Check Rooms' }));
     await settle();
 
-    await openJoinByCode('room-1');
+    await openLegacyRoom();
 
     expect(screen.getByRole('button', { name: 'Cancel and Refund' })).toBeTruthy();
     expect(mocks.join).not.toHaveBeenCalled();
@@ -613,7 +709,7 @@ describe('battle recovery', () => {
   it('starts a waiting room through polling without recreating its subscription', async () => {
     mocks.room.status = 'waiting';
     await renderLobby();
-    await openJoinByCode('room-1');
+    await openLegacyRoom();
     expect(screen.getByText(/The battle starts automatically/)).toBeTruthy();
     mocks.room.status = 'active';
     await tick(3);
@@ -681,12 +777,11 @@ it.each([
   ['loss', 'them', 'Deducted', '-50 MC', 'Added'],
   ['draw', null, 'Added', '+50 MC', 'Deducted'],
 ])('shows battle coin changes for a %s', async (_label, winnerId, label, value, absentLabel) => {
-  mocks.room.status = 'completed';
   mocks.room.wager_points = 50;
+  await resume();
   mocks.room.winner_id = winnerId;
-  await renderLobby();
-
-  await openJoinByCode('room-1');
+  mocks.room.status = 'completed';
+  await tick(3);
 
   expect(screen.getByText(label)).toBeTruthy();
   expect(screen.getByText(value)).toBeTruthy();

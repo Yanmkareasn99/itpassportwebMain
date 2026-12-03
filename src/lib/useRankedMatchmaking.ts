@@ -55,7 +55,7 @@ export function useRankedMatchmaking(playerId: string | undefined) {
   const searchId = status?.status === 'searching' || status?.status === 'offer' ? status.search_id : null;
   const interval = status?.status === 'searching' ? status.heartbeat_seconds * 1000
     : status?.status === 'offer' ? 1000
-    : status?.status === 'active' || status?.status === 'cooldown' ? 5000 : 0;
+    : status?.status === 'active' || status?.status === 'cooldown' || status?.status === 'busy' ? 5000 : 0;
 
   useEffect(() => {
     if (!playerId || !interval) return;
