@@ -212,8 +212,12 @@ export function ActiveBattleRedirector() {
     if (!isSupabaseEnabled || !userId || location.pathname === '/battle') return;
     let current = true;
     let checking = false;
+    let recheck = false;
     async function check() {
-      if (checking) return;
+      if (checking) {
+        recheck = true;
+        return;
+      }
       checking = true;
       try {
         const managed = await getActiveOnlineBattle().catch(() => null);
@@ -230,38 +234,31 @@ export function ActiveBattleRedirector() {
         // A later focus or network event rechecks the server.
       } finally {
         checking = false;
+        if (current && recheck) {
+          recheck = false;
+          void check();
+        }
       }
     }
     void check();
     window.addEventListener('online', check);
     window.addEventListener('focus', check);
-    return () => {
-      current = false;
-      window.removeEventListener('online', check);
-      window.removeEventListener('focus', check);
-    };
-  }, [location.pathname, navigate, userId]);
-
-  useEffect(() => {
-    if (!isSupabaseEnabled || !userId) return;
-
     const channel = supabase
       .channel(`creator-active-battle-${userId}`)
       .on('postgres_changes', {
         event: 'UPDATE',
         schema: 'public',
-        table: 'battle_rooms',
-        filter: `creator_id=eq.${userId}`,
-      }, payload => {
-        const room = payload.new as BattleRoom;
-        if (room.status === 'active' && room.opponent_id && window.location.pathname !== '/battle') {
-          navigate('/battle');
-        }
-      })
+        table: 'battle_round_signals',
+        filter: `legacy_creator_id=eq.${userId}`,
+      }, () => { void check(); })
       .subscribe();
-
-    return () => { void supabase.removeChannel(channel); };
-  }, [navigate, userId]);
+    return () => {
+      current = false;
+      window.removeEventListener('online', check);
+      window.removeEventListener('focus', check);
+      void supabase.removeChannel(channel);
+    };
+  }, [location.pathname, navigate, userId]);
 
   return null;
 }

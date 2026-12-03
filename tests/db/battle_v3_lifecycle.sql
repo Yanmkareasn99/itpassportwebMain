@@ -83,17 +83,16 @@ SELECT pg_temp.expect_error($query$
   INSERT INTO public.battle_rooms (creator_id, status, v3_mode, v3_state)
   VALUES ('11111111-0000-4000-8000-000000000001', 'v3', 'private', 'private_room_waiting')
 $query$, '42501');
-WITH attempted_update AS (
+SELECT pg_temp.expect_error($query$
   UPDATE public.battle_rooms SET v3_state = 'completed'
-  WHERE id = '22222222-0000-4000-8000-000000000001' RETURNING id
-)
-SELECT pg_temp.assert_true(NOT EXISTS (SELECT 1 FROM attempted_update), 'participants cannot set authoritative state');
+  WHERE id = '22222222-0000-4000-8000-000000000001'
+$query$, '42501');
 SELECT pg_temp.expect_error($query$
   SELECT public.complete_battle_room('22222222-0000-4000-8000-000000000001')
-$query$, 'P0001');
+$query$, '42501');
 SELECT pg_temp.expect_error($query$
   SELECT public.cancel_battle_room('22222222-0000-4000-8000-000000000002')
-$query$, 'P0001');
+$query$, '42501');
 SELECT pg_temp.expect_error($query$
   SELECT public.settle_battle_abandonment('22222222-0000-4000-8000-000000000001', false)
 $query$, '42501');

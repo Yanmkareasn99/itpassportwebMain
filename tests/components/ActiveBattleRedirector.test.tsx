@@ -79,14 +79,8 @@ it('redirects the creator as soon as an opponent joins', async () => {
   renderRedirector();
   expect(await screen.findByText('Home route')).toBeTruthy();
 
-  act(() => mocks.realtimeCallback?.({
-    new: {
-      id: 'room-1',
-      creator_id: 'creator-1',
-      opponent_id: 'opponent-1',
-      status: 'active',
-    },
-  }));
+  mocks.room = { id: 'room-1', creator_id: 'creator-1', opponent_id: 'opponent-1', status: 'active' };
+  await act(async () => { mocks.realtimeCallback?.({ new: { match_id: 'room-1', revision: 2 } }); });
 
   await waitFor(() => expect(screen.getByText('Battle route')).toBeTruthy());
 });

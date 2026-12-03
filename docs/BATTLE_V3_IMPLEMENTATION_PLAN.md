@@ -222,6 +222,18 @@ SELECT cron.schedule(
 
 Run `psql -h 127.0.0.1 -p 54322 -U postgres -d postgres -v ON_ERROR_STOP=1 -f tests/db/battle_recovery.sql` on a local Supabase database. Separate authenticated and service-role PostgreSQL 17.12 sessions verified overlapping recovery runs, a reconnect racing cleanup, an expiry while a reconnect waited for the match lock, and a final answer racing surrender. The upgrade preserved an existing accepted answer receipt, escrow and ledger. [Recovery integration test](../tests/db/battle_recovery.sql)
 
+### Phase 11 implementation
+
+Authenticated users read their own wallet and ledger and enter battles through guarded RPCs. Direct writes to room, answer, queue, rating and balance records are blocked. Legacy clients can still find waiting rooms and use their existing RPC signatures. Legacy completion requires saved answers from both players, including unanswered timeouts. The database checks the original debit and prevents a second credit for the same room. The migration leaves historical ledger entries intact and recognizes the older unlinked host debit when its owner, amount and transaction timestamp identify a single room. If only one side is verifiably funded, that player receives their hold back. [Legacy permissions migration](../supabase/migrations/20261203003000_harden_legacy_battle_boundaries.sql)
+
+Ranked settlement validates managed results against the locked rounds or the server's forfeit decision. It locks both ratings and wallets in player ID order and records a settlement timestamp after rating history, coin ledger and escrow writes succeed. The existing arena RPC returns the stored outcome on retry. The migration backfills the timestamp for prior terminal matches with complete recorded settlement. [Ranked settlement migration](../supabase/migrations/20261203004000_harden_ranked_settlement.sql)
+
+The Battle page and app redirector refresh from participant-scoped Realtime signals. Supabase does not apply row-level security to delete broadcasts, so the signal's primary key is independent of the match ID. Already-open legacy clients can continue playing via their existing battle-page polling. They need to reload to receive the updated subscription for immediate redirects from other pages. [Realtime migration](../supabase/migrations/20261203005000_scope_battle_reads_and_realtime.sql) · [Supabase Postgres Changes](https://supabase.com/docs/guides/realtime/postgres-changes)
+
+The ranked leaderboard RPC returns a paginated RP order for placed players, with deterministic ties and only names, avatars and ranking data. The battle history RPC returns caller-scoped results with a mode filter and the caller's ranked deltas when available. Phase 13 will build the leaderboard and history screens. [Read RPCs](../supabase/migrations/20261203005000_scope_battle_reads_and_realtime.sql)
+
+Run `psql -h 127.0.0.1 -p 54322 -U postgres -d postgres -v ON_ERROR_STOP=1 -f tests/db/battle_security.sql` on a local Supabase database. The suite verifies authorization against real PostgreSQL roles and injects an error during the second ranked ledger credit to check that settlement rolls back and retries cleanly. Separate authenticated PostgreSQL sessions confirmed that concurrent settlement requests return the same committed match outcome. A representative upgrade preserved waiting, active and completed legacy rooms, wallet and ledger records, and ranked escrow. [Security integration test](../tests/db/battle_security.sql)
+
 ### Phase sequence
 
 | Phase | Scope and verification checkpoint |
