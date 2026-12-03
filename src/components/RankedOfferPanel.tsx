@@ -1,8 +1,9 @@
-import { useEffect, useState } from 'react';
-import { UserRound } from 'lucide-react';
+import { useEffect, useRef, useState } from 'react';
+import { Check, Clock3 } from 'lucide-react';
 import { useLanguage } from '../contexts/LanguageContext';
 import { formatCoinAmount, languageLocales, translate, type Language } from '../i18n';
 import { getRankedMatchOffer, respondToRankedOffer, type RankedMatchOffer, type RankedOfferPlayer } from '../lib/rankedOffers';
+import BattleAvatar from './BattleAvatar';
 import RankBadge from './RankBadge';
 
 const terminalStates = new Set(['completed', 'forfeited', 'cancelled', 'expired']);
@@ -18,19 +19,20 @@ function formatRating(language: Language, rating: number, signed = false) {
   });
 }
 
-function OfferPlayer({ player, fallback, language }: { player: RankedOfferPlayer; fallback: string; language: Language }) {
+function OfferPlayer({ player, fallback, accepted, language }: {
+  player: RankedOfferPlayer; fallback: string; accepted: boolean; language: Language;
+}) {
+  const StatusIcon = accepted ? Check : Clock3;
   return (
     <div className="flex min-w-0 flex-1 flex-col items-center gap-2 text-center">
-      {player.avatar_url ? (
-        <img src={player.avatar_url} alt="" className="h-12 w-12 rounded-full object-cover" />
-      ) : (
-        <span className="grid h-12 w-12 place-items-center rounded-full bg-indigo-100 text-indigo-700 dark:bg-indigo-900 dark:text-indigo-100">
-          <UserRound aria-hidden="true" className="h-5 w-5" />
-        </span>
-      )}
-      <p className="w-full break-words text-sm font-bold">{player.name ?? fallback}</p>
+      <BattleAvatar url={player.avatar_url} className="h-14 w-14 sm:h-[4.5rem] sm:w-[4.5rem]" />
+      <p className="w-full break-words text-sm font-extrabold [overflow-wrap:anywhere] sm:text-lg">{player.name ?? fallback}</p>
       <RankBadge rating={player.rating} placementMatchesCompleted={player.placements} />
-      <span className="text-xs tabular-nums">{formatRating(language, player.rating)}</span>
+      <span className="text-sm font-semibold tabular-nums text-indigo-50">{formatRating(language, player.rating)}</span>
+      <p className={`inline-flex max-w-full items-center gap-1.5 rounded-lg px-2 py-1 text-xs font-bold ${accepted
+        ? 'bg-teal-300/15 text-teal-100' : 'bg-white/10 text-indigo-50'}`}>
+        <StatusIcon aria-hidden="true" className="h-3.5 w-3.5 shrink-0" />{translate(language, accepted ? 'battleUi.ready' : 'battleUi.pending')}
+      </p>
     </div>
   );
 }
@@ -91,9 +93,11 @@ export function RankedOfferDetails({ offer, responding, error, onResponse }: {
 }) {
   const { language } = useLanguage();
   const [seconds, setSeconds] = useState(0);
+  const heading = useRef<HTMLHeadingElement>(null);
   const expiresAt = offer.state === 'awaiting_acceptance' ? offer.expires_at : undefined;
   const serverTime = offer.server_time;
 
+  useEffect(() => { heading.current?.focus(); }, [offer.match_id]);
   useEffect(() => {
     if (!expiresAt) return;
     const localDeadline = performance.now() + Date.parse(expiresAt) - Date.parse(serverTime);
@@ -103,7 +107,7 @@ export function RankedOfferDetails({ offer, responding, error, onResponse }: {
     return () => window.clearInterval(timer);
   }, [expiresAt, serverTime]);
 
-  const frame = 'space-y-4 rounded-3xl bg-white p-4 text-indigo-950 ring-1 ring-indigo-100 sm:p-5 dark:bg-[#0f1530] dark:text-white dark:ring-indigo-400/20';
+  const frame = 'space-y-4 rounded-[1.75rem] border border-indigo-100 bg-white p-4 text-indigo-950 sm:p-6 dark:border-indigo-400/20 dark:bg-[#121830] dark:text-white';
 
   if (offer.state === 'completed' || offer.state === 'forfeited') {
     const title = outcomeRows.find(([outcome]) => outcome === offer.outcome)?.[1];
@@ -123,20 +127,21 @@ export function RankedOfferDetails({ offer, responding, error, onResponse }: {
     return <p role="status" className={frame}>{translate(language, status)}</p>;
   }
 
-  const button = 'rounded-full px-4 py-2.5 text-sm font-bold focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-indigo-500 disabled:opacity-50';
-
   return (
     <section aria-labelledby="ranked-offer-title" className={frame}>
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <h2 id="ranked-offer-title" className="font-bold">{translate(language, 'rankedOffer.title')}</h2>
-        <span role="timer" className="text-sm font-semibold tabular-nums">{translate(language, 'rankedOffer.timeLeft', { count: seconds })}</span>
+        <h2 ref={heading} tabIndex={-1} id="ranked-offer-title" className="text-xl font-black focus:outline-none sm:text-2xl">{translate(language, 'rankedOffer.title')}</h2>
+        <span role="timer" className="inline-flex items-center gap-1.5 rounded-lg bg-indigo-100 px-2.5 py-2 text-sm font-bold tabular-nums dark:bg-indigo-400/15">
+          <Clock3 aria-hidden="true" className="h-4 w-4" />{translate(language, 'rankedOffer.timeLeft', { count: seconds })}
+        </span>
       </div>
-      <div className="flex items-center gap-3">
-        <OfferPlayer player={offer.player} fallback={translate(language, 'ui.you')} language={language} />
-        <span className="text-xs font-bold uppercase" aria-hidden="true">{translate(language, 'ui.versus')}</span>
-        <OfferPlayer player={offer.opponent} fallback={translate(language, 'ui.opponent')} language={language} />
+      <div className="flex items-center gap-2 overflow-hidden rounded-2xl border border-indigo-300/20 bg-[linear-gradient(115deg,#20356a,#171d3d_48%,#382858)] p-3 text-white sm:gap-4 sm:p-5">
+        <OfferPlayer player={offer.player} fallback={translate(language, 'ui.you')} accepted={offer.you_accepted} language={language} />
+        <span className="shrink-0 rounded-xl border border-white/20 bg-white/10 px-2 py-3 text-base font-black uppercase tracking-wide" aria-hidden="true">{translate(language, 'ui.versus')}</span>
+        <OfferPlayer player={offer.opponent} fallback={translate(language, 'ui.opponent')} accepted={offer.opponent_accepted} language={language} />
       </div>
       <table aria-label={translate(language, 'rankedOffer.potentialChanges')} className="w-full text-sm tabular-nums">
+        <caption className="pb-2 text-left text-sm font-extrabold">{translate(language, 'battleUi.offerPreview')}</caption>
         <thead className="text-xs">
           <tr><th scope="col" className="sr-only">{translate(language, 'battlePage.battleResult')}</th><th scope="col">{translate(language, 'rank.rankPoints')}</th><th scope="col">{translate(language, 'ui.points')}</th></tr>
         </thead>
@@ -151,13 +156,13 @@ export function RankedOfferDetails({ offer, responding, error, onResponse }: {
         </tbody>
       </table>
       {offer.reduced && <p className="text-xs font-semibold text-indigo-700 dark:text-indigo-200">{translate(language, 'rankedOffer.reduced')}</p>}
-      <p role="status" className="text-xs">{translate(language, offer.opponent_accepted ? 'rankedOffer.opponentAccepted' : 'rankedOffer.waitingForOpponent')}</p>
+      <p role="status" className="sr-only">{translate(language, offer.opponent_accepted ? 'rankedOffer.opponentAccepted' : 'rankedOffer.waitingForOpponent')}</p>
       {error && <p role="alert" className="text-sm text-rose-700 dark:text-rose-300">{translate(language, 'rankedOffer.responseError')}</p>}
-      <div className="flex flex-wrap justify-end gap-2">
-        <button type="button" className={`${button} bg-indigo-50 dark:bg-indigo-900`} onClick={() => onResponse(false)} disabled={responding || seconds === 0}>
+      <div className="grid grid-cols-2 gap-2">
+        <button type="button" className="battle-lobby-action px-3" onClick={() => onResponse(false)} disabled={responding || seconds === 0}>
           {translate(language, 'rankedOffer.decline')}
         </button>
-        <button type="button" className={`${button} bg-indigo-600 text-white`} onClick={() => onResponse(true)} disabled={responding || offer.you_accepted || seconds === 0}>
+        <button type="button" className="battle-lobby-action !bg-indigo-700 !text-white" onClick={() => onResponse(true)} disabled={responding || offer.you_accepted || seconds === 0}>
           {translate(language, offer.you_accepted ? 'rankedOffer.accepted' : 'rankedOffer.accept')}
         </button>
       </div>

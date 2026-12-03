@@ -28,9 +28,10 @@ const mocks = vi.hoisted(() => ({
   balance: 100,
   questionCount: 1,
   getRank: vi.fn(),
+  reviewRound: vi.fn(),
   rankings: [
-    { ranking_position: 1, user_id: 'alice', name: 'Alice', win_count: 4, correct_answer_count: 100 },
-    { ranking_position: 2, user_id: 'me', name: 'Me', win_count: 3, correct_answer_count: 120 },
+    { ranking_position: 1, user_id: 'alice', name: 'Alice', avatar_url: null, rating: 1500 },
+    { ranking_position: 2, user_id: 'me', name: 'Me', avatar_url: null, rating: 1220 },
   ],
   create: vi.fn(), getMatchmaking: vi.fn(), findMatch: vi.fn(), cancelMatch: vi.fn(), respond: vi.fn(), privateRpc: vi.fn(),
   readRound: vi.fn(), submitRound: vi.fn(), surrenderRound: vi.fn(), realtimeSignal: undefined as ((event: unknown) => void) | undefined,
@@ -86,13 +87,14 @@ vi.mock('../../src/lib/supabase', () => ({
     channel: mocks.channel,
     removeChannel: vi.fn(),
     rpc: (name: string, args?: unknown) => {
-      if (name === 'get_player_rating') return { maybeSingle: mocks.getRank };
+      if (name === 'get_battle_player_stats') return { maybeSingle: mocks.getRank };
       if (name === 'get_ranked_matchmaking') return mocks.getMatchmaking(name, args);
       if (name === 'find_ranked_match') return mocks.findMatch(name, args);
       if (name === 'cancel_ranked_matchmaking') return mocks.cancelMatch(name, args);
       if (name === 'respond_to_ranked_offer') return mocks.respond(name, args);
       if (name.includes('_private_')) return mocks.privateRpc(name, args);
       if (name === 'get_online_battle_round') return { abortSignal: () => mocks.readRound(name, args) };
+      if (name === 'get_online_battle_review') return { abortSignal: () => mocks.reviewRound(name, args) };
       if (name === 'submit_online_battle_round_answer') return { abortSignal: () => mocks.submitRound(name, args) };
       if (name === 'surrender_online_battle') return { abortSignal: () => mocks.surrenderRound(name, args) };
       return mocks.rpc(name, args);
@@ -196,6 +198,7 @@ const guest = { name: 'Guest Name', avatar_url: null, rating: 1020, placements: 
 beforeEach(() => {
   vi.useFakeTimers();
   vi.clearAllMocks();
+  window.localStorage.removeItem('manabi-battle-sound');
   invalidatePracticeQuestionCache();
   mocks.room.id = 'room-1';
   mocks.room.status = 'waiting';
@@ -233,8 +236,10 @@ beforeEach(() => {
     };
     return channel;
   });
-  mocks.rpc.mockResolvedValue({ data: mocks.rankings, error: null });
-  mocks.getRank.mockResolvedValue({ data: { rating: 1000, placement_matches_completed: 0 }, error: null });
+  mocks.rpc.mockImplementation(async (name: string) => ({ data: name === 'get_ranked_leaderboard' ? mocks.rankings : [], error: null }));
+  mocks.getRank.mockResolvedValue({ data: { rating: 1000, placement_matches_completed: 0,
+    wins: 0, losses: 0, matches_played: 0, current_win_streak: 0 }, error: null });
+  mocks.reviewRound.mockResolvedValue({ data: [], error: null });
   mocks.submit.mockImplementation(async (_room, question, choice) => {
     mocks.answers.push({ user_id: 'me', question_id: question, selected_choice_id: choice, is_correct: choice === 'a1' });
     return { ...mocks.room };
@@ -275,7 +280,7 @@ beforeEach(() => {
 afterEach(() => { vi.useRealTimers(); vi.restoreAllMocks(); });
 
 async function startTraining(difficulty = 'hard') {
-  fireEvent.change(screen.getByRole('combobox', { name: 'Difficulty' }), { target: { value: difficulty } });
+  fireEvent.change(screen.getByRole('combobox', { name: 'Training difficulty' }), { target: { value: difficulty } });
   fireEvent.click(screen.getByRole('button', { name: 'Training Battle' }));
   await settle();
 }
@@ -318,7 +323,7 @@ it('plays and reviews a hard training battle at zero balance without online batt
   fireEvent.click(screen.getByRole('button', { name: 'Play again' }));
   await settle();
   expect(screen.getByText('Computer')).toBeTruthy();
-  expect(screen.getByText('1 / 5')).toBeTruthy();
+  expect(screen.getByText('Round 1 of 5')).toBeTruthy();
   expect(screen.queryByRole('region', { name: 'Review answers' })).toBeNull();
   expect(mocks.findMatch).not.toHaveBeenCalled();
   expect(mocks.create).not.toHaveBeenCalled();
@@ -364,10 +369,10 @@ it('discards a training round when leaving before the computer answers', async (
   fireEvent.click(screen.getByRole('button', { name: /Answer A/ }));
   fireEvent.click(screen.getByRole('button', { name: 'Leave Battle' }));
   await settle();
-  expect(screen.getByText('Battle Rankings')).toBeTruthy();
+  expect(screen.getByRole('button', { name: 'Leaderboard' })).toBeTruthy();
   await startTraining();
   await tick(8);
-  expect(screen.getByText('1 / 5')).toBeTruthy();
+  expect(screen.getByText('Round 1 of 5')).toBeTruthy();
   expect(screen.getByText('The computer has finished.')).toBeTruthy();
   expect(screen.getByRole<HTMLButtonElement>('button', { name: /Answer A/ }).disabled).toBe(false);
   expect(mocks.leave).not.toHaveBeenCalled();
@@ -424,14 +429,35 @@ it('hands a ranked countdown to the server-controlled arena and reveals only the
 
   mocks.getMatchmaking.mockResolvedValue({ data: { status: 'idle' }, error: null });
   snapshot = onlineRound({ revision: 20, state: 'completed', starts_at: null, phase_ends_at: null,
-    player_score: 4, opponent_score: 1, outcome: 'win', net_rp: 16, net_mc: 50 });
+    player_score: 4, opponent_score: 1, outcome: 'win', net_rp: 16, net_mc: 50,
+    summary: { duration_seconds: 75, correct: 4, incorrect: 1, unanswered: 0,
+      rp_before: 1390, rp_after: 1406, placements_before: 5, placements_after: 5, mc_before: 100, mc_after: 150 },
+  });
   await tick(4);
   expect(screen.getByRole('heading', { name: 'Victory' })).toBeTruthy();
   expect(screen.getByText('+16 RP')).toBeTruthy();
   expect(screen.getByText('+50 MC')).toBeTruthy();
-  fireEvent.click(screen.getByRole('button', { name: 'Back to Lobby' }));
+  expect(screen.getByText('100 MC')).toBeTruthy();
+  expect(screen.getByText('150 MC')).toBeTruthy();
+  expect(screen.getByText('Duration 1:15')).toBeTruthy();
+  expect(screen.getByText('Rank promotion')).toBeTruthy();
+  fireEvent.click(screen.getByRole('button', { name: 'Dismiss rank change' }));
+  expect(screen.queryByText('Rank promotion')).toBeNull();
+  expect(document.activeElement).toBe(screen.getByRole('heading', { name: 'Victory' }));
+
+  mocks.reviewRound.mockResolvedValue({ data: [{ round_number: 1,
+    question: { ...serverQuestion, choices: serverQuestion.choices.map((choice, index) => ({ ...choice, is_correct: index === 0 })) },
+    player_choice_id: 'choice-token-1', opponent_choice_id: 'choice-token-2', explanation: 'Saved explanation',
+  }], error: null });
+  fireEvent.click(screen.getByRole('button', { name: 'Review answers' }));
   await settle();
-  expect(screen.getByText('Battle Rankings')).toBeTruthy();
+  const review = screen.getByRole('region', { name: 'Review answers' });
+  expect(document.activeElement).toBe(within(review).getByRole('heading'));
+  expect(within(review).getByText('Saved explanation')).toBeTruthy();
+  expect(mocks.reviewRound).toHaveBeenCalledWith('get_online_battle_review', { target_match_id: 'ranked-room', display_language: 'en' });
+  fireEvent.click(screen.getByRole('button', { name: 'Return to Lobby' }));
+  await settle();
+  expect(screen.getByRole('button', { name: 'Leaderboard' })).toBeTruthy();
 });
 
 it('refetches after connectivity returns and restores an accepted answer', async () => {
@@ -512,18 +538,21 @@ it('shows the server rating and placement progress without substituting the coin
   mocks.balance = 0;
   await renderLobby();
 
-  expect(screen.getByText('Rank Points')).toBeTruthy();
   expect(screen.getByText('1,000 RP')).toBeTruthy();
+  expect(screen.getByText('0 MC')).toBeTruthy();
   expect(screen.getByText('Unranked')).toBeTruthy();
   expect(screen.getByText('0/5 placement matches')).toBeTruthy();
 });
 
 it('shows the earned badge once placement is complete', async () => {
-  mocks.getRank.mockResolvedValue({ data: { rating: 1400, placement_matches_completed: 5 }, error: null });
+  mocks.getRank.mockResolvedValue({ data: { rating: 1400, placement_matches_completed: 5,
+    wins: 3, losses: 1, matches_played: 5, current_win_streak: 2 }, error: null });
   await renderLobby();
 
   expect(screen.getByText('1,400 RP')).toBeTruthy();
   expect(screen.getByText('Diamond')).toBeTruthy();
+  expect(screen.getByText('200 RP to Master')).toBeTruthy();
+  expect(screen.getByText('60%')).toBeTruthy();
   expect(screen.queryByText(/placement matches/)).toBeNull();
 });
 
@@ -536,24 +565,41 @@ it('keeps the lobby available when the rating endpoint is unavailable', async ()
   expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Training Battle' }).disabled).toBe(false);
 });
 
-it('shows rankings ordered by wins with battle correct answers as the tiebreak statistic', async () => {
+it('opens ranked leaderboard and caller history using the new battle records', async () => {
   await renderLobby();
 
-  expect(screen.getByText('Battle Rankings')).toBeTruthy();
-  expect(screen.getByText('Ranked by wins, then by correct answers in battles only.')).toBeTruthy();
-  expect(screen.getByText('Battle correct')).toBeTruthy();
-  expect(screen.getByText('Alice')).toBeTruthy();
-  expect(screen.getByRole('row', { name: /Alice 4 100/ })).toBeTruthy();
-  expect(screen.getByRole('row', { name: /Me You 3 120/ })).toBeTruthy();
-  expect(mocks.rpc).toHaveBeenCalledWith('get_battle_rankings', { ranking_limit: 50 });
+  fireEvent.click(screen.getByRole('button', { name: 'Leaderboard' }));
+  await settle();
+  const leaderboard = screen.getByRole('region', { name: 'Leaderboard' });
+  expect(within(leaderboard).getByText('Alice')).toBeTruthy();
+  expect(within(leaderboard).getByText('1,500 RP')).toBeTruthy();
+  expect(mocks.rpc).toHaveBeenCalledWith('get_ranked_leaderboard', { page_size: 10 });
+  fireEvent.click(screen.getByRole('button', { name: 'Battle History' }));
+  await settle();
+  expect(screen.getByText('Your completed battles will appear here.')).toBeTruthy();
+  expect(mocks.rpc).toHaveBeenCalledWith('get_battle_history', { page_size: 10 });
 });
 
-it('shows a deduplicated online-user count above the rankings', async () => {
+it('shows a deduplicated online-user count above the lobby shortcuts', async () => {
   await renderLobby();
 
   const onlineCount = screen.getByText('2 users online');
-  const rankings = screen.getByText('Battle Rankings');
+  const rankings = screen.getByRole('button', { name: 'Leaderboard' });
   expect(onlineCount.compareDocumentPosition(rankings) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+});
+
+it('remembers the mute preference across lobby mounts', async () => {
+  const { unmount } = render(<BattlePage currentPage="battle" onNavigate={() => {}} />);
+  await settle();
+  const toggle = () => screen.getByRole('button', { name: 'Sounds' });
+  expect(toggle().getAttribute('aria-pressed')).toBe('false');
+  fireEvent.click(toggle());
+  expect(toggle().getAttribute('aria-pressed')).toBe('true');
+  unmount();
+  await renderLobby();
+  expect(toggle().getAttribute('aria-pressed')).toBe('true');
+  fireEvent.click(toggle());
+  expect(window.localStorage.getItem('manabi-battle-sound')).toBe('off');
 });
 
 describe('lobby dialogs', () => {
@@ -684,7 +730,7 @@ describe('lobby dialogs', () => {
     await settle();
     expect(mocks.cancelMatch).toHaveBeenCalledWith('cancel_ranked_matchmaking', { search_id: 'search-1' });
     expect(mocks.cancel).not.toHaveBeenCalled();
-    expect(screen.getByText('Battle Rankings')).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Leaderboard' })).toBeTruthy();
   });
 
 
@@ -850,7 +896,31 @@ describe('private rooms', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Leave room' }));
     await settle();
     expect(mocks.privateRpc).toHaveBeenCalledWith('leave_private_room', { target_room_id: 'private-2' });
-    expect(screen.getByText('Battle Rankings')).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Leaderboard' })).toBeTruthy();
+  });
+
+  it('offers a rematch from the synchronized private result without economy fields', async () => {
+    useTrainingClock();
+    const active = privateRoom({ state: 'active', guest, invite_id: null });
+    const completed = privateRoom({ state: 'completed', guest, invite_id: null, draw: true, rematch_available: true, opponent_agreed: true });
+    const next = privateRoom({ room_id: 'private-2', state: 'ready', guest, invite_id: null });
+    mocks.privateRpc.mockResolvedValue({ data: active, error: null });
+    mocks.readRound.mockResolvedValue({ data: onlineRound({ match_id: 'private-1', mode: 'private' }), error: null });
+    await renderLobby();
+    mocks.privateRpc.mockResolvedValue({ data: completed, error: null });
+    mocks.readRound.mockResolvedValue({ data: onlineRound({ match_id: 'private-1', mode: 'private', state: 'completed',
+      revision: 2, phase_ends_at: null, outcome: 'draw',
+      summary: { duration_seconds: 60, correct: 2, incorrect: 3, unanswered: 0,
+        rp_before: null, rp_after: null, placements_before: null, placements_after: null, mc_before: null, mc_after: null },
+    }), error: null });
+    await tick(2);
+    expect(screen.getByRole('heading', { name: 'Draw' })).toBeTruthy();
+    expect(screen.queryByRole('region', { name: 'Rank Points' })).toBeNull();
+    expect(screen.queryByRole('region', { name: 'Manabi Coins' })).toBeNull();
+    mocks.privateRpc.mockResolvedValueOnce({ data: next, error: null });
+    fireEvent.click(screen.getByRole('button', { name: 'Accept rematch' }));
+    await settle();
+    expect(screen.getByRole('button', { name: 'Leave room' })).toBeTruthy();
   });
 
   it('does not list other players’ waiting legacy rooms', async () => {
@@ -889,7 +959,7 @@ describe('waiting room', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Check Rooms' }));
     await settle();
 
-    expect(screen.getByText('Battle Rankings')).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Leaderboard' })).toBeTruthy();
     expect(mocks.cancel).not.toHaveBeenCalled();
     expect(mocks.expire).toHaveBeenCalled();
   });

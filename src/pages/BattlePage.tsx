@@ -1,10 +1,12 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { ArrowLeft, CheckCircle, Coins, Flame, Lightbulb, ListChecks, Play, RefreshCw, RotateCcw, Swords, Timer, Trophy, User, XCircle } from 'lucide-react';
+import { ArrowLeft, ArrowRight, CheckCircle, Coins, Flame, Gamepad2, History, Lightbulb, ListChecks, RefreshCw, RotateCcw, Swords, Timer, Trophy, User, XCircle } from 'lucide-react';
 import BattlePlayerRank from '../components/BattlePlayerRank';
+import BattleRecords from '../components/BattleRecords';
 import { BattleRoundQuestion, BattleScoreboard } from '../components/BattleRound';
+import BattleSoundButton from '../components/BattleSoundButton';
 import PrivateRoomEntry from '../components/PrivateRoomEntry';
-import PrivateRoomPanel from '../components/PrivateRoomPanel';
+import PrivateRoomPanel, { PrivateRematchControls } from '../components/PrivateRoomPanel';
 import { RankedOfferDetails } from '../components/RankedOfferPanel';
 import RankedSearchPanel from '../components/RankedSearchPanel';
 import Layout from '../components/Layout';
@@ -28,7 +30,6 @@ import {
   rejoinActiveBattleRoom,
   submitOnlineBattleAnswer,
 } from '../lib/points';
-import { fetchBattleRankings, type BattleRankingRow } from '../lib/battleRanking';
 import { loadQuestionCatalog, loadQuestionsByIds } from '../lib/practice';
 import { notifyPracticeProgressChanged } from '../lib/practiceProgressEvents';
 import { shuffleItems } from '../lib/questionRandomization';
@@ -36,6 +37,7 @@ import { getErrorMessage } from '../lib/errorHandling';
 import { canLeavePrivateRoom } from '../lib/privateRooms';
 import { useRankedMatchmaking } from '../lib/useRankedMatchmaking';
 import { usePrivateRoom } from '../lib/usePrivateRoom';
+import { useBattleSound } from '../lib/useBattleSound';
 import { isOnlineBattleInProgress } from '../lib/onlineBattle';
 import type { TrainingDifficulty } from '../lib/trainingBattle';
 
@@ -147,9 +149,28 @@ function Stat({ icon: Icon, tint, label, value }: { icon: typeof Timer; tint: st
   );
 }
 
+function ManagedPrivateRematch({ matchId, controller, onNewRoom }: {
+  matchId: string;
+  controller: ReturnType<typeof usePrivateRoom>;
+  onNewRoom: () => void;
+}) {
+  const { language } = useLanguage();
+  const { room, error } = controller;
+  const rematchCreated = room && room.room_id !== matchId && (room.state === 'private_room_waiting' || room.state === 'ready');
+  useEffect(() => { if (rematchCreated) onNewRoom(); }, [onNewRoom, rematchCreated]);
+  if (room?.room_id !== matchId || room.state !== 'completed' || !room.rematch_available) return null;
+  return (
+    <div className="rounded-2xl bg-indigo-50 p-3.5 dark:bg-white/5">
+      <PrivateRematchControls room={room} controller={controller} />
+      {error && <p role="alert" className="text-sm text-rose-700 dark:text-rose-300">{translate(language, `privateRoom.${error.reason}`, { count: error.retryAfter ?? 0 })}</p>}
+    </div>
+  );
+}
+
 export default function BattlePage({ currentPage, onNavigate }: BattlePageProps) {
   const { profile } = useAuth();
   const { language } = useLanguage();
+  const sound = useBattleSound();
   const [training, setTraining] = useState<{ id: number; questions: Question[]; difficulty: TrainingDifficulty } | null>(null);
   const trainingSession = useRef(0);
   const trainingActive = useRef(false);
@@ -174,15 +195,13 @@ export default function BattlePage({ currentPage, onNavigate }: BattlePageProps)
   const [selectedChoiceId, setSelectedChoiceId] = useState<string | null>(null);
   const [answered, setAnswered] = useState(false);
   const [timeLeft, setTimeLeft] = useState(DEFAULT_TIME_PER_QUESTION);
-  const [balance, setBalance] = useState(0);
+  const [balance, setBalance] = useState<number | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
   const [waitingForOpponent, setWaitingForOpponent] = useState(false);
   const [profileNames, setProfileNames] = useState<Record<string, string>>({});
   const [profileAvatars, setProfileAvatars] = useState<Record<string, string | null>>({});
-  const [rankings, setRankings] = useState<BattleRankingRow[]>([]);
-  const [rankingLoading, setRankingLoading] = useState(isSupabaseEnabled);
-  const [rankingError, setRankingError] = useState('');
+  const [records, setRecords] = useState<'leaderboard' | 'history' | null>(null);
   const [onlineUserCount, setOnlineUserCount] = useState<number | null>(null);
   const [leaveConfirmationOpen, setLeaveConfirmationOpen] = useState(false);
   const [abandonConfirmationOpen, setAbandonConfirmationOpen] = useState(false);
@@ -235,6 +254,12 @@ export default function BattlePage({ currentPage, onNavigate }: BattlePageProps)
       setError(getErrorMessage(balanceError, translate('en', 'ui.loadPoints')));
     }
   }, [profile]);
+
+  const exitOnlineMatch = useCallback(() => {
+    setDismissedOnlineMatch(visibleOnlineMatch);
+    setOnlineMatchId(null);
+    void loadBalance();
+  }, [loadBalance, visibleOnlineMatch]);
 
   const loadProfileNames = useCallback(async (ids: Array<string | null | undefined>) => {
     const uniqueIds = [...new Set(ids.filter((id): id is string => Boolean(id)))];
@@ -295,21 +320,6 @@ export default function BattlePage({ currentPage, onNavigate }: BattlePageProps)
       setStage(creatorRoom.abandoning_user_id === profile?.id ? 'left' : 'waiting');
     }
   }, [profile?.id, stage]);
-
-  const loadRankings = useCallback(async () => {
-    if (!isSupabaseEnabled) return;
-    setRankingLoading(true);
-    setRankingError('');
-    try {
-      setRankings(await fetchBattleRankings());
-    } catch (rankingLoadError) {
-      setRankingError(rankingLoadError instanceof Error
-        ? rankingLoadError.message
-        : 'Unable to load battle rankings.');
-    } finally {
-      setRankingLoading(false);
-    }
-  }, []);
 
   const loadRoomAnswers = useCallback(async (roomId: string) => {
     const { data, error: answerError } = await supabase
@@ -385,14 +395,13 @@ export default function BattlePage({ currentPage, onNavigate }: BattlePageProps)
           void loadRooms();
         } else setStage('result');
         await loadBalance();
-        void loadRankings();
       }
     } catch (refreshError) {
       setError(refreshError instanceof Error ? refreshError.message : 'Unable to refresh battle room.');
     } finally {
       refreshingRoom.current = false;
     }
-  }, [activeRoomId, loadBalance, loadProfileNames, loadQuestionsForRoom, loadRankings, loadRoomAnswers, loadRooms, profile?.id, stage]);
+  }, [activeRoomId, loadBalance, loadProfileNames, loadQuestionsForRoom, loadRoomAnswers, loadRooms, profile?.id, stage]);
 
   const refreshRoomRef = useRef(refreshActiveRoom);
   refreshRoomRef.current = refreshActiveRoom;
@@ -401,8 +410,7 @@ export default function BattlePage({ currentPage, onNavigate }: BattlePageProps)
     if (inTraining) return;
     void loadRooms();
     void loadBalance();
-    void loadRankings();
-  }, [inTraining, loadBalance, loadRankings, loadRooms]);
+  }, [inTraining, loadBalance, loadRooms]);
 
   useEffect(() => {
     if (!onlinePlayer) {
@@ -507,14 +515,13 @@ export default function BattlePage({ currentPage, onNavigate }: BattlePageProps)
       setActiveRoom(completed);
       setStage('result');
       await loadBalance();
-      void loadRankings();
     } catch (completionError) {
       setWaitingForOpponent(true);
       setError(completionError instanceof Error ? completionError.message : 'Unable to settle battle. Retrying...');
     } finally {
       completingBattle.current = false;
     }
-  }, [loadBalance, loadRankings, profile]);
+  }, [loadBalance, profile]);
 
   const resetQuestionState = useCallback((index: number) => {
     const nextIndex = questions.findIndex((item, questionIndex) => questionIndex >= index
@@ -620,7 +627,6 @@ export default function BattlePage({ currentPage, onNavigate }: BattlePageProps)
       if (room.status === 'completed') {
         setStage('result');
         await loadBalance();
-        void loadRankings();
       } else {
         setStage('waiting');
         window.setTimeout(() => { void refreshRoomRef.current(); }, 0);
@@ -642,7 +648,6 @@ export default function BattlePage({ currentPage, onNavigate }: BattlePageProps)
       setAbandonConfirmationOpen(false);
       setStage('result');
       await loadBalance();
-      void loadRankings();
     } catch (abandonError) {
       setError(abandonError instanceof Error ? abandonError.message : 'Unable to abandon battle.');
     } finally {
@@ -701,13 +706,17 @@ export default function BattlePage({ currentPage, onNavigate }: BattlePageProps)
     </div>
   );
 
+  const soundControl = <BattleSoundButton enabled={sound.enabled} onToggle={sound.toggle} />;
+
   if (training) {
     return (
       <Layout currentPage={currentPage} onNavigate={onNavigate} title={translate(language, 'battlePage.trainingBattle')} subtitle={translate(language, 'battlePage.battle')}>
         <div className="mx-auto max-w-2xl space-y-4">
+          <div className="flex justify-end">{soundControl}</div>
           {errorBox}
           <TrainingBattle key={training.id} questions={training.questions} difficulty={training.difficulty}
             seconds={DEFAULT_TIME_PER_QUESTION} playerName={profile?.name ?? translate(language, 'ui.you')} loading={loading}
+            playerAvatar={profile?.avatar_url} playSound={sound.play}
             onLeave={leaveTraining} onReplay={() => void startTrainingBattle(training.difficulty)} />
         </div>
       </Layout>
@@ -717,12 +726,12 @@ export default function BattlePage({ currentPage, onNavigate }: BattlePageProps)
   if (stage === 'lobby' && visibleOnlineMatch) {
     return (
       <Layout currentPage={currentPage} onNavigate={onNavigate}
-        title={translate(language, 'battlePage.battle')} subtitle={translate(language, 'battlePage.battleInProgress')}>
-        <div className="mx-auto max-w-2xl">
-          <OnlineBattleArena key={visibleOnlineMatch} matchId={visibleOnlineMatch} onExit={() => {
-            setDismissedOnlineMatch(visibleOnlineMatch);
-            setOnlineMatchId(null);
-          }} />
+        title={translate(language, 'battlePage.battle')}>
+        <div className="mx-auto max-w-3xl space-y-3">
+          <OnlineBattleArena key={visibleOnlineMatch} matchId={visibleOnlineMatch} onExit={exitOnlineMatch}
+            playSound={sound.play} soundControl={soundControl}
+            onFindAnother={() => { exitOnlineMatch(); void ranked.begin(); }}
+            rematch={<ManagedPrivateRematch matchId={visibleOnlineMatch} controller={privateRooms} onNewRoom={exitOnlineMatch} />} />
         </div>
       </Layout>
     );
@@ -731,15 +740,14 @@ export default function BattlePage({ currentPage, onNavigate }: BattlePageProps)
   const rankedStatus = rankedMatch && rankedMatch === dismissedOnlineMatch ? null : ranked.status;
   if (stage === 'lobby' && (rankedStatus?.status === 'searching' || rankedStatus?.status === 'offer' || rankedStatus?.status === 'active')) {
     const searching = rankedStatus.status === 'searching';
-    const title = searching ? 'battlePage.findingMatch' : 'rankedOffer.title';
     const navigate = (page: Page) => {
       if (page === currentPage || ranked.busy) return;
       if (rankedStatus.status === 'active') onNavigate(page);
       else void leaveRankedSearch(page);
     };
     return (
-      <Layout currentPage={currentPage} onNavigate={navigate} title={translate(language, title)} subtitle={translate(language, 'battlePage.battle')}>
-        <div className="mx-auto max-w-lg space-y-4">
+      <Layout currentPage={currentPage} onNavigate={navigate} title={translate(language, 'battlePage.battle')}>
+        <div className="mx-auto max-w-xl space-y-4">
           {searching ? (
             <RankedSearchPanel key={rankedStatus.search_id} search={rankedStatus} busy={ranked.busy} error={ranked.error}
               requeued={ranked.notice === 'requeued'} onCancel={() => void leaveRankedSearch()}
@@ -776,87 +784,82 @@ export default function BattlePage({ currentPage, onNavigate }: BattlePageProps)
       : rankedStatus?.status === 'unavailable' ? translate(language, 'matchmaking.unavailable')
       : rankedStatus?.status === 'busy' ? translate(language, 'matchmaking.busy')
       : ranked.notice ? translate(language, `matchmaking.${ranked.notice}`) : null;
+    const onlineAvailable = isSupabaseEnabled && Boolean(profile);
+    const actionsBusy = loading || ranked.busy || privateRooms.busy;
     return (
-      <Layout currentPage={currentPage} onNavigate={page => { if (!ranked.busy && !privateRooms.busy) onNavigate(page); }} title={translate(language, 'battlePage.battle')} subtitle={translate(language, 'battlePage.studyMenu')}>
-        <div className="mx-auto max-w-3xl space-y-4">
-          {/* MABI logo */}
-          <div className="flex justify-center">
-            <img
-              src="/manabi-battle.logo.png"
-              alt="MABI"
-              draggable={false}
-              className="h-52 w-auto max-w-full select-none object-contain sm:h-64"
-            />
+      <Layout currentPage={currentPage} onNavigate={page => { if (!ranked.busy && !privateRooms.busy) onNavigate(page); }}
+        title={translate(language, 'battlePage.battle')}>
+        <div className="mx-auto max-w-5xl space-y-4">
+          <div className="grid min-w-0 gap-4 lg:grid-cols-[1.25fr_1fr]">
+            <section aria-labelledby="battle-lobby-title" className="min-w-0 overflow-hidden rounded-[1.75rem] border border-indigo-300/20 bg-[#151c3b] text-white shadow-lg">
+              <img src="/manabi-battle.logo.png" alt="Manabi Battle" draggable={false} width={2048} height={768}
+                className="aspect-[8/3] w-full select-none object-cover" />
+              <div className="space-y-4 p-4 sm:p-6">
+                <div>
+                  <h2 id="battle-lobby-title" className="text-2xl font-black leading-tight tracking-tight sm:text-3xl">{translate(language, 'battleUi.rankedMatch')}</h2>
+                  <p className="mt-1.5 text-sm leading-relaxed text-indigo-100">{translate(language, 'battleUi.rankedDescription')}</p>
+                </div>
+                <button type="button" onClick={() => void ranked.begin()}
+                  disabled={actionsBusy || !onlineAvailable || rankedStatus?.status === 'unavailable' ||
+                    rankedStatus?.status === 'cooldown' || rankedStatus?.status === 'busy'}
+                  className="flex min-h-14 w-full items-center justify-center gap-3 rounded-xl bg-cyan-300 px-4 py-3 text-base font-black text-[#102035] shadow-sm hover:bg-cyan-200 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-cyan-200 disabled:opacity-60 sm:text-lg">
+                  <Swords aria-hidden="true" className="h-5 w-5 shrink-0" />
+                  {translate(language, ranked.busy ? 'battlePage.findingMatch' : 'battlePage.findMatch')}
+                  <ArrowRight aria-hidden="true" className="h-5 w-5 shrink-0" />
+                </button>
+                <div className="flex flex-wrap items-center justify-between gap-2.5 text-indigo-100">
+                  <p className="flex items-center gap-2 text-xs font-semibold">
+                    <span aria-hidden="true" className="h-2 w-2 shrink-0 rounded-full bg-teal-300" />
+                    {onlineAvailable && (onlineUserCount === null ? translate(language, 'ui.checkingOnlineUsers')
+                      : translate(language, 'ui.usersOnline', { count: onlineUserCount }))}
+                    {!onlineAvailable && translate(language, 'ui.onlineRequired')}
+                  </p>
+                  {soundControl}
+                </div>
+                {rankedMessage && <p role="status" className="text-sm text-indigo-100">{rankedMessage}</p>}
+                {ranked.error && <p role="alert" className="text-sm font-medium text-rose-200">{translate(language, 'matchmaking.connectionError')}</p>}
+              </div>
+            </section>
+            {profile && <BattlePlayerRank key={profile.id} playerName={profile.name} avatarUrl={profile.avatar_url} balance={balance} online={onlineAvailable} />}
           </div>
-
-          {isSupabaseEnabled && profile && <BattlePlayerRank key={profile.id} />}
-          <button
-            type="button"
-            onClick={() => void ranked.begin()}
-            disabled={loading || ranked.busy || privateRooms.busy || !isSupabaseEnabled || !profile ||
-              rankedStatus?.status === 'unavailable' || rankedStatus?.status === 'cooldown' || rankedStatus?.status === 'busy'}
-            className={`${primaryBtn} ${noTapHighlight} w-full rounded-3xl py-4 text-lg`}
-          >
-            <Swords aria-hidden="true" className="h-5 w-5" />
-            {translate(language, ranked.busy ? 'battlePage.findingMatch' : 'battlePage.findMatch')}
-          </button>
-          {rankedMessage && <p role="status" className={`text-center text-sm ${mute}`}>{rankedMessage}</p>}
-          {ranked.error && <p role="alert" className="text-center text-sm font-medium text-rose-700 dark:text-rose-300">{translate(language, 'matchmaking.connectionError')}</p>}
-
-          <PrivateRoomEntry controller={privateRooms} disabled={loading || ranked.busy || !isSupabaseEnabled || !profile} />
-          {privateRoom?.state === 'completed' && <PrivateRoomPanel key={privateRoom.room_id} room={privateRoom} controller={privateRooms} />}
-          <div className={`${panel} flex flex-wrap items-end gap-3 p-4`}>
-            <label className={`min-w-0 flex-1 text-sm font-semibold ${strong}`}>
-              {translate(language, 'practiceListPage.difficulty')}
-              <select
-                value={trainingDifficulty}
-                onChange={event => setTrainingDifficulty(event.target.value as TrainingDifficulty)}
-                disabled={loading}
-                className={`${inner} mt-1 block w-full px-3 py-2 text-sm focus-visible:outline-violet-500`}
-              >
-                <option value="easy">{translate(language, 'practiceListPage.easy')}</option>
-                <option value="normal">{translate(language, 'practiceListPage.medium')}</option>
-                <option value="hard">{translate(language, 'practiceListPage.hard')}</option>
-              </select>
-            </label>
-            <button
-              type="button"
-              onClick={() => void startTrainingBattle(trainingDifficulty)}
-              disabled={loading || ranked.busy || privateRooms.busy || !profile}
-              className={`${primaryBtn} ${noTapHighlight} px-4 py-2.5`}
-            >
-              <Play aria-hidden className="h-4 w-4" />
+          <div className="grid auto-rows-fr grid-cols-2 gap-2.5 sm:grid-cols-5" aria-label={translate(language, 'battlePage.battle')}>
+            <PrivateRoomEntry controller={privateRooms} disabled={actionsBusy || !onlineAvailable} />
+            <button type="button" onClick={() => void startTrainingBattle(trainingDifficulty)} disabled={actionsBusy || !profile}
+              className="battle-lobby-action flex-col py-3 sm:min-h-20">
+              <Gamepad2 aria-hidden="true" className="h-5 w-5 text-indigo-700 dark:text-indigo-200" />
               {translate(language, 'battlePage.trainingBattle')}
             </button>
+            {([
+              ['leaderboard', Trophy],
+              ['history', History],
+            ] as const).map(([item, Icon]) => (
+              <button key={item} type="button" disabled={!onlineAvailable} aria-expanded={records === item} aria-controls={records === item ? 'battle-records' : undefined}
+                onClick={() => setRecords(current => current === item ? null : item)}
+                className="battle-lobby-action flex-col py-3 aria-expanded:border-indigo-500 aria-expanded:bg-indigo-50 sm:min-h-20 dark:aria-expanded:bg-indigo-400/15">
+                <Icon aria-hidden="true" className="h-5 w-5 text-indigo-700 dark:text-indigo-200" />
+                {translate(language, `battleUi.${item}`)}
+              </button>
+            ))}
           </div>
-
-          {!isSupabaseEnabled && (
-            <div className="rounded-2xl bg-amber-50 px-4 py-3 text-sm text-amber-700 ring-1 ring-amber-200 dark:bg-amber-400/10 dark:text-amber-200 dark:ring-amber-400/30">
-              {translate(language, 'ui.onlineRequired')}
-            </div>
-          )}
-
+          <label className={`flex flex-wrap items-center gap-2 text-sm font-semibold ${strong}`}>
+            {translate(language, 'battleUi.trainingDifficulty')}
+            <select value={trainingDifficulty} onChange={event => setTrainingDifficulty(event.target.value as TrainingDifficulty)}
+              disabled={loading} className={`${inner} min-h-11 max-w-full px-3 py-2 focus-visible:outline-violet-500`}>
+              <option value="easy">{translate(language, 'practiceListPage.easy')}</option>
+              <option value="normal">{translate(language, 'practiceListPage.medium')}</option>
+              <option value="hard">{translate(language, 'practiceListPage.hard')}</option>
+            </select>
+          </label>
           {errorBox}
-
-          <div className={`${inner} flex items-center gap-3 px-4 py-3`}>
-            <span className="relative flex h-3 w-3 shrink-0">
-              <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-emerald-400 opacity-50 motion-reduce:animate-none" />
-              <span className="relative inline-flex h-3 w-3 rounded-full bg-emerald-500" />
-            </span>
-            <p className={`text-sm font-bold ${strong}`}>
-              {onlineUserCount === null
-                ? translate(language, 'ui.checkingOnlineUsers')
-                : translate(language, 'ui.usersOnline', { count: onlineUserCount })}
-            </p>
-          </div>
-
+          {records && <BattleRecords key={records} mode={records} />}
+          {privateRoom?.state === 'completed' && <PrivateRoomPanel key={privateRoom.room_id} room={privateRoom} controller={privateRooms} />}
           {rooms.length > 0 && (
             <section className={`${panel} space-y-3 p-5`}>
               <h3 className={`font-bold ${strong}`}>{translate(language, 'privateRoom.legacyResume')}</h3>
               {rooms.map(room => (
                 <div key={room.id} className={`${inner} flex items-center justify-between gap-3 p-3`}>
                   <p className={`text-sm ${strong}`}>{translate(language, 'ui.room', { id: room.id.slice(0, 8).toUpperCase() })}</p>
-                  <button type="button" className={secondaryBtn} disabled={loading || ranked.busy || privateRooms.busy} onClick={() => {
+                  <button type="button" className={secondaryBtn} disabled={actionsBusy} onClick={() => {
                     setActiveRoom(room);
                     setStage(room.abandoning_user_id === profile?.id ? 'left' : 'waiting');
                   }}>
@@ -866,74 +869,6 @@ export default function BattlePage({ currentPage, onNavigate }: BattlePageProps)
               ))}
             </section>
           )}
-          {/* Ranking */}
-          <section className={`${panel} overflow-hidden`}>
-            <div className="flex items-center justify-between gap-3 p-5">
-              <div>
-                <h3 className={`flex items-center gap-2 text-base font-black uppercase ${strong}`}>
-                  <Trophy className="h-5 w-5 text-amber-500" />
-                  {translate(language, 'ui.battleRanking')}
-                </h3>
-                <p className={`mt-1 text-xs ${mute}`}>{translate(language, 'ui.rankingHelp')}</p>
-              </div>
-              <button
-                type="button"
-                aria-label={translate(language, 'ui.refreshRanking')}
-                onClick={() => void loadRankings()}
-                disabled={rankingLoading || !isSupabaseEnabled}
-                className={`${noTapHighlight} rounded-xl p-2 text-slate-400 transition hover:bg-slate-100 hover:text-slate-700 focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 disabled:opacity-40 dark:hover:bg-white/10 dark:hover:text-white`}
-              >
-                <RefreshCw className={`h-5 w-5 ${rankingLoading ? 'animate-spin' : ''}`} />
-              </button>
-            </div>
-
-            {rankingError ? (
-              <p role="alert" className="px-5 pb-5 text-sm text-rose-500">{translateMessage(language, rankingError)}</p>
-            ) : rankingLoading ? (
-              <p role="status" className={`px-5 pb-5 text-sm ${mute}`}>{translate(language, 'ui.loadingRanking')}</p>
-            ) : rankings.length === 0 ? (
-              <p className={`px-5 pb-5 text-sm ${mute}`}>{translate(language, 'ui.noRanking')}</p>
-            ) : (
-              <div className="overflow-x-auto">
-                <table className="w-full text-sm">
-                  <thead className="border-y border-indigo-100 bg-[#f8f7ff] text-xs font-semibold text-slate-400 dark:border-indigo-400/15 dark:bg-white/5">
-                    <tr>
-                      <th className="px-5 py-3 text-left">{translate(language, 'ui.rank')}</th>
-                      <th className="px-3 py-3 text-left">{translate(language, 'ui.player')}</th>
-                      <th className="px-3 py-3 text-right">{translate(language, 'ui.wins')}</th>
-                      <th className="px-5 py-3 text-right">{translate(language, 'ui.battleCorrect')}</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-indigo-50 dark:divide-indigo-400/10">
-                    {rankings.map(row => {
-                      const isCurrentUser = row.user_id === profile?.id;
-                      return (
-                        <tr key={row.user_id} className={isCurrentUser ? 'bg-indigo-50 dark:bg-indigo-500/10' : ''}>
-                          <td className={`px-5 py-3.5 text-base font-extrabold ${mute}`}>
-                            {row.ranking_position <= 3
-                              ? ['🥇', '🥈', '🥉'][row.ranking_position - 1]
-                              : `#${row.ranking_position}`}
-                          </td>
-                          <td className={`px-3 py-3.5 font-semibold ${strong}`}>
-                            {row.name}
-                            {isCurrentUser && (
-                              <span className="ml-2 rounded-full bg-indigo-600 px-2 py-0.5 text-[11px] font-bold text-white">{translate(language, 'ui.you')}</span>
-                            )}
-                          </td>
-                          <td className="px-3 py-3.5 text-right font-extrabold tabular-nums text-violet-600 dark:text-violet-300">
-                            {row.win_count.toLocaleString(locale)}
-                          </td>
-                          <td className="px-5 py-3.5 text-right font-semibold tabular-nums text-indigo-500 dark:text-indigo-300">
-                            {row.correct_answer_count.toLocaleString(locale)}
-                          </td>
-                        </tr>
-                      );
-                    })}
-                  </tbody>
-                </table>
-              </div>
-            )}
-          </section>
         </div>
       </Layout>
     );
@@ -1095,7 +1030,7 @@ export default function BattlePage({ currentPage, onNavigate }: BattlePageProps)
               />
             </div>
 
-            <p className={`relative mt-4 text-xs font-medium ${mute}`}>{translate(language, 'ui.balance', { count: balance.toLocaleString(locale) })}</p>
+            <p className={`relative mt-4 text-xs font-medium ${mute}`}>{translate(language, 'ui.balance', { count: (balance ?? 0).toLocaleString(locale) })}</p>
             <div className="relative mt-4 grid grid-cols-2 gap-3">
               <button type="button" onClick={backToLobby} className={`${noTapHighlight} inline-flex items-center justify-center gap-2 rounded-full bg-transparent px-4 py-3.5 text-sm font-bold text-indigo-600 ring-2 ring-indigo-300 transition hover:bg-indigo-50 focus:outline-none focus-visible:ring-violet-500 dark:text-indigo-200 dark:ring-indigo-400/40 dark:hover:bg-white/5`}>
                 <ArrowLeft className="h-4 w-4" />
@@ -1145,7 +1080,7 @@ export default function BattlePage({ currentPage, onNavigate }: BattlePageProps)
             <p className={`text-sm ${mute}`}>{localText}</p>
           </div>
 
-          <p className={`text-xs font-medium ${mute}`}>{translate(language, 'ui.balance', { count: balance.toLocaleString(locale) })}</p>
+          <p className={`text-xs font-medium ${mute}`}>{translate(language, 'ui.balance', { count: (balance ?? 0).toLocaleString(locale) })}</p>
           <div className="grid grid-cols-2 gap-3">
             <button type="button" onClick={backToLobby} className={`${noTapHighlight} inline-flex items-center justify-center gap-2 rounded-full bg-transparent px-6 py-3.5 text-sm font-bold text-indigo-600 ring-2 ring-indigo-300 transition hover:bg-indigo-50 focus:outline-none focus-visible:ring-violet-500 dark:text-indigo-200 dark:ring-indigo-400/40 dark:hover:bg-white/5`}>
               <ArrowLeft className="h-4 w-4" />

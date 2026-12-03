@@ -71,6 +71,7 @@ DECLARE
   en jsonb;
   vi jsonb;
   idx integer;
+  review jsonb;
 BEGIN
   PERFORM pg_temp.sign_in(1);
   PERFORM public.find_ranked_match();
@@ -105,6 +106,7 @@ BEGIN
   PERFORM pg_temp.expect_error(format('SELECT public.submit_study_practice_answer(%L,%L,%L)', practice_id,catalog_id,catalog_choice), '55000');
   PERFORM pg_temp.assert_true((SELECT count(*) = 1 FROM public.battle_round_signals WHERE match_id = match), 'a participant reads a minimal Realtime signal');
   PERFORM pg_temp.expect_error('SELECT * FROM battle_v3.round_choices', '42501');
+  PERFORM pg_temp.expect_error(format('SELECT public.get_online_battle_review(%L)', match), '42501');
 
   en := public.get_online_battle_round(match, 'en');
   vi := public.get_online_battle_round(match, 'vi');
@@ -171,14 +173,35 @@ BEGIN
     PERFORM public.submit_online_battle_round_answer(match,current_token,correct);
   END LOOP;
   PERFORM pg_temp.next_round(match,5);
+  PERFORM public.adjust_user_points(pg_temp.player(1), 20, 'presentation_test');
+  UPDATE public.battle_rooms SET started_at = clock_timestamp() - interval '10 seconds' WHERE id = match;
   snapshot := public.get_online_battle_round(match);
   PERFORM pg_temp.assert_true(snapshot->>'state' = 'completed' AND snapshot->>'outcome' = 'win'
     AND snapshot->>'player_score' = '4' AND snapshot->>'opponent_score' = '1' AND snapshot->>'net_rp' = '16'
     AND snapshot->>'net_mc' = '50' AND snapshot->>'question' IS NULL, 'the slower player wins by score and receives the stored ranked settlement');
+  PERFORM pg_temp.assert_true(snapshot->'summary'->>'rp_before' = '1000'
+    AND snapshot->'summary'->>'rp_after' = '1016' AND snapshot->'summary'->>'placements_after' = '1'
+    AND snapshot->'player'->>'rating' = '1000' AND snapshot->'opponent'->>'rating' = '1000'
+    AND snapshot->'summary'->>'mc_before' = '200' AND snapshot->'summary'->>'mc_after' = '270'
+    AND snapshot->'summary'->>'correct' = '4' AND snapshot->'summary'->>'incorrect' = '0'
+    AND snapshot->'summary'->>'unanswered' = '1' AND (snapshot->'summary'->>'duration_seconds')::integer > 0,
+    'presentation uses saved balances, ratings and grades independently of other activity');
+  SET LOCAL ROLE authenticated;
+  review := public.get_online_battle_review(match,'en');
+  PERFORM pg_temp.assert_true(jsonb_array_length(review) = 5 AND review->0->'question'->>'question_text' = 'English stem'
+    AND review->0->>'player_choice_id' IS NOT NULL AND review->1->>'player_choice_id' IS NULL
+    AND review->0->>'explanation' = 'Saved English explanation' AND strpos(review::text, catalog_id::text) = 0,
+    'terminal review returns projected transcripts in the requested language without canonical IDs');
+  PERFORM pg_temp.sign_in(7);
+  PERFORM pg_temp.expect_error(format('SELECT public.get_online_battle_review(%L)', match), '42501');
+  PERFORM pg_temp.sign_in(1);
+  PERFORM pg_temp.assert_true((SELECT wins = 1 AND losses = 0 AND current_win_streak = 1 FROM public.get_battle_player_stats()),
+    'the authenticated lobby reads only its own ranked stats');
+  RESET ROLE;
   PERFORM public.get_online_battle_round(match);
   PERFORM pg_temp.assert_true((SELECT count(*) = 2 FROM battle_v3.rating_history WHERE match_id = match)
     AND (SELECT count(*) = 2 AND bool_and(released_at IS NOT NULL) FROM battle_v3.battle_escrow WHERE match_id = match)
-    AND (SELECT balance = 250 FROM public.profile_points WHERE user_id = pg_temp.player(1))
+    AND (SELECT balance = 270 FROM public.profile_points WHERE user_id = pg_temp.player(1))
     AND (SELECT balance = 150 FROM public.profile_points WHERE user_id = pg_temp.player(2)), 'ranked rating and coin settlement happen once');
 END;
 $$;
@@ -204,7 +227,9 @@ BEGIN
   WHERE match_id = match AND round_number = 1;
   snapshot := public.get_online_battle_round(match);
   PERFORM pg_temp.assert_true(snapshot->>'state' = 'completed' AND snapshot->>'outcome' = 'draw'
-    AND snapshot->>'player_score' = '0' AND snapshot->>'opponent_score' = '0' AND snapshot->>'net_mc' IS NULL AND snapshot->>'net_rp' IS NULL,
+    AND snapshot->>'player_score' = '0' AND snapshot->>'opponent_score' = '0' AND snapshot->>'net_mc' IS NULL AND snapshot->>'net_rp' IS NULL
+    AND snapshot->'summary'->>'mc_before' IS NULL AND snapshot->'summary'->>'rp_after' IS NULL
+    AND jsonb_array_length(public.get_online_battle_review(match)) = 5,
     'a late refetch advances unanswered rounds using the stored schedule and private play settles no economy');
   PERFORM pg_temp.assert_true(NOT EXISTS (SELECT 1 FROM battle_v3.rating_history WHERE match_id = match)
     AND NOT EXISTS (SELECT 1 FROM battle_v3.battle_escrow WHERE match_id = match), 'private matches never enter ranked settlement');
