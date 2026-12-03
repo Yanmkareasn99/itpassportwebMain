@@ -202,6 +202,26 @@ Practice, mock exams, the study catalog preloader, and legacy play can read cano
 
 Run `psql -h 127.0.0.1 -p 54322 -U postgres -d postgres -v ON_ERROR_STOP=1 -f tests/db/synchronized_battle.sql` on a local Supabase database. Independent authenticated PostgreSQL 17.12 sessions confirmed that competing submissions serialize, waiting on a lock can cause a late answer to be rejected, and concurrent final reads settle a draw once. A representative upgrade preserved the ledger and escrow for an accepted match and scheduled its first round. The migration cancels an earlier placeholder if its saved question set cannot be played, using the existing ranked refund logic. [Round integration tests](../tests/db/synchronized_battle.sql)
 
+### Phase 10 implementation
+
+On app reopen or restored connectivity, a caller-scoped lookup finds an existing ranked or private match. The arena restores the current round, submitted choice, deadlines and opponent status from PostgreSQL. Successful arena requests record each player's heartbeat at most once every five seconds during ordinary play. By default the server detects absence after 15 seconds without contact and then allows 60 seconds to reconnect. The round clock continues throughout. An expired participant cannot rejoin or add answers while adjudication is pending. [Recovery migration](../supabase/migrations/20261203002000_add_battle_recovery.sql) · [Arena](../src/components/OnlineBattleArena.tsx)
+
+The match lock orders scoring, surrender and recovery. A locked final result settles normally. An explicit countdown cancellation refunds the reservations, and a cancellation sent after activation requires a new surrender confirmation. After activation, surrender loses the match. If a reconnect window expires while the other player is present, the absent player forfeits. If both are absent, the server waits for a timely return or for both windows to expire. Mutual expiry cancels the unfinished match, refunds both holds, and makes no RP change. A delayed sweep applies these decisions at their server deadlines. [Recovery integration test](../tests/db/battle_recovery.sql)
+
+The worker cancels and refunds when it verifies a missing or invalid round snapshot, and records the internal reason. Transient errors are recorded in `battle_v3.battle_recovery_incidents` and retried. Terminal escrow repair requires the recorded outcome and matching wallet debit. It recognizes an existing exact credit or issues the missing credit once. Inconsistent evidence stays recorded for review. The worker also expires ranked offers, stale queue entries, and private invitations, and advances due rounds. Legacy room settlement continues through the existing legacy paths during rollout. [Recovery migration](../supabase/migrations/20261203002000_add_battle_recovery.sql)
+
+The repository has no configured recovery scheduler. Before enabling online admissions for production, enable Supabase Cron on the target database and register this job as the database owner. Verify successful runs in `cron.job_run_details` and monitor `battle_v3.battle_recovery_incidents`. A trusted worker can also invoke the same RPC using a backend-only service role. [Supabase Cron quickstart](https://supabase.com/docs/guides/cron/quickstart)
+
+```sql
+SELECT cron.schedule(
+  'manabi-battle-recovery',
+  '5 seconds',
+  'SELECT public.recover_online_battles(50)'
+);
+```
+
+Run `psql -h 127.0.0.1 -p 54322 -U postgres -d postgres -v ON_ERROR_STOP=1 -f tests/db/battle_recovery.sql` on a local Supabase database. Separate authenticated and service-role PostgreSQL 17.12 sessions verified overlapping recovery runs, a reconnect racing cleanup, an expiry while a reconnect waited for the match lock, and a final answer racing surrender. The upgrade preserved an existing accepted answer receipt, escrow and ledger. [Recovery integration test](../tests/db/battle_recovery.sql)
+
 ### Phase sequence
 
 | Phase | Scope and verification checkpoint |

@@ -34,26 +34,51 @@ export interface OnlineBattleRound {
   outcome: 'win' | 'loss' | 'draw' | null;
   net_rp: number | null;
   net_mc: number | null;
+  you_reconnect_by: string | null;
+  opponent_reconnect_by: string | null;
+  termination_reason: 'surrender' | 'prestart_cancelled' | 'disconnect_forfeit' | 'both_disconnected' | 'server_failure' | null;
 }
 
-export type RoundAnswerError = 'alreadyAnswered' | 'deadlinePassed' | 'roundClosed' | 'questionUnavailable' | 'choiceUnavailable';
+export type RoundAnswerError = 'alreadyAnswered' | 'deadlinePassed' | 'roundClosed' | 'questionUnavailable' | 'choiceUnavailable' | 'reconnectExpired';
 
 export function isOnlineBattleInProgress(state: BattleRoomState) {
   return state === 'countdown' || state === 'active' || state === 'round_results';
 }
 
-export async function getOnlineBattleRound(matchId: string, language: Language) {
-  const { data, error } = await supabase.rpc('get_online_battle_round', {
-    target_match_id: matchId, display_language: language,
-  });
-  if (error) throw error;
-  return data as OnlineBattleRound;
+async function onlineBattleRequest<T>(name: string, args?: Record<string, unknown>) {
+  const abort = new AbortController();
+  const timeout = window.setTimeout(() => abort.abort(), 8000);
+  try {
+    const { data, error } = await supabase.rpc(name, args).abortSignal(abort.signal);
+    if (error) throw error;
+    return data as T;
+  } finally {
+    window.clearTimeout(timeout);
+  }
 }
 
-export async function submitOnlineRoundAnswer(matchId: string, questionId: string, choiceId: string, language: Language) {
-  const { data, error } = await supabase.rpc('submit_online_battle_round_answer', {
-    target_match_id: matchId, target_question: questionId, selected_choice: choiceId, display_language: language,
+export function getActiveOnlineBattle() {
+  return onlineBattleRequest<{ match_id: string; mode: OnlineBattleMode } | null>('get_active_online_battle');
+}
+
+export function getOnlineBattleRound(matchId: string, language: Language) {
+  return onlineBattleRequest<OnlineBattleRound>('get_online_battle_round', {
+    target_match_id: matchId, display_language: language,
   });
-  if (error) throw error;
-  return data as { error: RoundAnswerError | null; battle: OnlineBattleRound };
+}
+
+export function submitOnlineRoundAnswer(matchId: string, questionId: string, choiceId: string, language: Language) {
+  return onlineBattleRequest<{ error: RoundAnswerError | null; battle: OnlineBattleRound }>(
+    'submit_online_battle_round_answer', {
+      target_match_id: matchId, target_question: questionId, selected_choice: choiceId, display_language: language,
+    },
+  );
+}
+
+export function surrenderOnlineBattle(matchId: string, allowForfeit: boolean, language: Language) {
+  return onlineBattleRequest<{ error: 'battleStarted' | null; battle: OnlineBattleRound }>(
+    'surrender_online_battle', {
+      target_match_id: matchId, allow_forfeit: allowForfeit, display_language: language,
+    },
+  );
 }

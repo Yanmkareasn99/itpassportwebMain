@@ -33,7 +33,7 @@ const mocks = vi.hoisted(() => ({
     { ranking_position: 2, user_id: 'me', name: 'Me', win_count: 3, correct_answer_count: 120 },
   ],
   create: vi.fn(), getMatchmaking: vi.fn(), findMatch: vi.fn(), cancelMatch: vi.fn(), respond: vi.fn(), privateRpc: vi.fn(),
-  readRound: vi.fn(), submitRound: vi.fn(), realtimeSignal: undefined as ((event: unknown) => void) | undefined,
+  readRound: vi.fn(), submitRound: vi.fn(), surrenderRound: vi.fn(), realtimeSignal: undefined as ((event: unknown) => void) | undefined,
   join: vi.fn(), cancel: vi.fn(), expire: vi.fn(), expireAbandoned: vi.fn(), leave: vi.fn(), rejoin: vi.fn(), abandon: vi.fn(), submit: vi.fn(), complete: vi.fn(), channel: vi.fn(), rpc: vi.fn(),
 }));
 vi.mock('../../src/contexts/AuthContext', () => {
@@ -92,8 +92,9 @@ vi.mock('../../src/lib/supabase', () => ({
       if (name === 'cancel_ranked_matchmaking') return mocks.cancelMatch(name, args);
       if (name === 'respond_to_ranked_offer') return mocks.respond(name, args);
       if (name.includes('_private_')) return mocks.privateRpc(name, args);
-      if (name === 'get_online_battle_round') return mocks.readRound(name, args);
-      if (name === 'submit_online_battle_round_answer') return mocks.submitRound(name, args);
+      if (name === 'get_online_battle_round') return { abortSignal: () => mocks.readRound(name, args) };
+      if (name === 'submit_online_battle_round_answer') return { abortSignal: () => mocks.submitRound(name, args) };
+      if (name === 'surrender_online_battle') return { abortSignal: () => mocks.surrenderRound(name, args) };
       return mocks.rpc(name, args);
     },
   },
@@ -139,7 +140,8 @@ function onlineRound(overrides: Partial<OnlineBattleRound> = {}): OnlineBattleRo
     server_time: new Date().toISOString(), round_number: 1, question_count: 5, round_seconds: 30,
     starts_at: startsAt, phase_ends_at: startsAt, question: null, your_choice_id: null,
     opponent_submitted: false, round_result: null, player_name: 'Me', opponent_name: 'Rival',
-    player_score: 0, opponent_score: 0, outcome: null, net_rp: null, net_mc: null, ...overrides,
+    player_score: 0, opponent_score: 0, outcome: null, net_rp: null, net_mc: null,
+    you_reconnect_by: null, opponent_reconnect_by: null, termination_reason: null, ...overrides,
   };
 }
 
@@ -449,6 +451,61 @@ it('refetches after connectivity returns and restores an accepted answer', async
   expect(screen.getByText('Answer received. Waiting for the round to finish.')).toBeTruthy();
   fireEvent.click(screen.getByRole('button', { name: /Server choice B/ }));
   expect(mocks.submitRound).not.toHaveBeenCalled();
+});
+
+it('shows the opponent’s reconnect deadline and keeps the round timer running', async () => {
+  useTrainingClock();
+  mocks.getMatchmaking.mockResolvedValue({ data: offerStatus(rankedOffer({ state: 'active' })), error: null });
+  const started = onlineRound({
+    question: serverQuestion, state: 'active', revision: 2, starts_at: new Date(Date.now() - 5000).toISOString(),
+    phase_ends_at: new Date(Date.now() + 25_000).toISOString(), opponent_reconnect_by: new Date(Date.now() + 60_000).toISOString(),
+  });
+  mocks.readRound.mockImplementation(async () => ({ data: { ...started, server_time: new Date().toISOString() }, error: null }));
+  await renderLobby();
+  expect(screen.getByText('Your opponent disconnected. They have 60s to return.')).toBeTruthy();
+  expect(screen.getByRole('progressbar').getAttribute('aria-valuenow')).toBe('25');
+  await tick(4);
+  expect(screen.getByText('Your opponent disconnected. They have 56s to return.')).toBeTruthy();
+  expect(screen.getByRole('progressbar').getAttribute('aria-valuenow')).toBe('21');
+
+  mocks.readRound.mockResolvedValue({ data: { ...started, revision: 3, opponent_reconnect_by: null,
+    server_time: new Date().toISOString() }, error: null });
+  await tick(1);
+  expect(screen.queryByText(/Your opponent disconnected/)).toBeNull();
+});
+
+it('requires explicit surrender consent after activation, including a stale prestart cancellation', async () => {
+  mocks.getMatchmaking.mockResolvedValue({ data: offerStatus(rankedOffer({ state: 'countdown' })), error: null });
+  const prestart = onlineRound();
+  const started = onlineRound({
+    state: 'active', revision: 2, question: serverQuestion, starts_at: new Date().toISOString(),
+    phase_ends_at: new Date(Date.now() + 30_000).toISOString(),
+  });
+  mocks.readRound.mockResolvedValue({ data: prestart, error: null });
+  mocks.surrenderRound.mockResolvedValueOnce({ data: { error: 'battleStarted', battle: started }, error: null });
+  await renderLobby();
+  fireEvent.click(screen.getByRole('button', { name: 'Cancel match' }));
+  fireEvent.click(within(screen.getByRole('alertdialog')).getByRole('button', { name: 'Cancel match' }));
+  await settle();
+  expect(mocks.surrenderRound).toHaveBeenCalledWith('surrender_online_battle', {
+    target_match_id: 'ranked-room', allow_forfeit: false, display_language: 'en',
+  });
+  expect(screen.getByRole('alert').textContent).toContain('The match has started.');
+  expect(mocks.surrenderRound).toHaveBeenCalledTimes(1);
+
+  mocks.surrenderRound.mockResolvedValueOnce({ data: { error: null, battle: onlineRound({
+    state: 'forfeited', revision: 3, phase_ends_at: null, outcome: 'loss', net_rp: -16, net_mc: -50, termination_reason: 'surrender',
+  }) }, error: null });
+  fireEvent.click(screen.getByRole('button', { name: 'Surrender' }));
+  fireEvent.click(within(screen.getByRole('alertdialog')).getByRole('button', { name: 'Surrender' }));
+  await settle();
+  expect(mocks.surrenderRound).toHaveBeenLastCalledWith('surrender_online_battle', {
+    target_match_id: 'ranked-room', allow_forfeit: true, display_language: 'en',
+  });
+  expect(screen.getByRole('heading', { name: 'Defeat' })).toBeTruthy();
+  expect(screen.getByText('The match ended by surrender.')).toBeTruthy();
+  expect(screen.getByText('-16 RP')).toBeTruthy();
+  expect(screen.getByText('-50 MC')).toBeTruthy();
 });
 
 it('shows the server rating and placement progress without substituting the coin balance', async () => {
