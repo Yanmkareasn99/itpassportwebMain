@@ -182,6 +182,14 @@ Both players see the settings, ready states, and informational RP. Only the host
 
 Rematches use separate consent from each player. Bilateral consent creates a new room ID with fresh choices where the catalog permits and clears both ready states. Run `psql -h 127.0.0.1 -p 54322 -U postgres -d postgres -v ON_ERROR_STOP=1 -f tests/db/private_rooms.sql` on a local Supabase database. Independent PostgreSQL 17.12 sessions verified a single guest admission, replacement racing an old code, starting before a late leave, and a single rematch from concurrent consent. The isolated upgrade preserved an existing legacy room and reused a preinstalled `pgcrypto` extension. [Private room integration test](../tests/db/private_rooms.sql)
 
+### Phase 8 implementation
+
+Training runs in the browser using five questions with graded choices from the existing catalog. Easy, Normal, and Hard retain their initial 40%, 65%, and 85% correct-answer probabilities. With the 30-second timer, the computer's response time is sampled independently for each round from 4.5–14 seconds, 3–11 seconds, or 2–7.5 seconds, respectively. The browser reveals the correct choice after both sides finish or the player's time expires. [Training difficulty settings](../src/lib/trainingBattle.ts)
+
+The computer is labeled throughout play and review. The review shows the player's answer, the computer's answer, the correct choices, and the saved explanation in the player's selected language when available. All answers, timing, and scores stay in memory. The training flow uses no battle settlement, rating, or coin writes. [Training screen](../src/components/TrainingBattle.tsx)
+
+The frontend tests cover all three accuracy thresholds, delay bounds, player and computer timing, timeouts, review, replay, and leaving an active round. They also verify that training emits no study progress event and makes no battle writes. [Difficulty tests](../tests/lib/trainingBattle.test.ts) · [Battle page tests](../tests/pages/BattlePage.test.tsx)
+
 ### Phase sequence
 
 | Phase | Scope and verification checkpoint |

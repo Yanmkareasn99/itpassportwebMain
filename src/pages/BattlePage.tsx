@@ -2,17 +2,18 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { ArrowLeft, CheckCircle, Coins, Flame, Lightbulb, ListChecks, Play, RefreshCw, RotateCcw, Swords, Timer, Trophy, User, XCircle } from 'lucide-react';
 import BattlePlayerRank from '../components/BattlePlayerRank';
+import { BattleRoundQuestion, BattleScoreboard } from '../components/BattleRound';
 import PrivateRoomEntry from '../components/PrivateRoomEntry';
 import PrivateRoomPanel from '../components/PrivateRoomPanel';
 import { RankedOfferDetails } from '../components/RankedOfferPanel';
 import RankedSearchPanel from '../components/RankedSearchPanel';
 import Layout from '../components/Layout';
+import TrainingBattle from '../components/TrainingBattle';
 import { supabase, isSupabaseEnabled } from '../lib/supabase';
 import { useAuth } from '../contexts/AuthContext';
 import { useLanguage } from '../contexts/LanguageContext';
 import { formatCoinAmount, translateMessage, translate, languageLocales } from '../i18n';
-import { AnswerChoice, BattleMode, BattleRoom, Page, Question } from '../types';
-import { AnswerChoiceContent, QuestionImage } from '../components/QuestionMedia';
+import { AnswerChoice, BattleRoom, Page, Question } from '../types';
 import {
   abandonActiveBattleRoom,
   BATTLE_REJOIN_GRACE_SECONDS,
@@ -34,6 +35,7 @@ import { getErrorMessage } from '../lib/errorHandling';
 import { canLeavePrivateRoom } from '../lib/privateRooms';
 import { useRankedMatchmaking } from '../lib/useRankedMatchmaking';
 import { usePrivateRoom } from '../lib/usePrivateRoom';
+import type { TrainingDifficulty } from '../lib/trainingBattle';
 
 interface BattlePageProps {
   currentPage: Page;
@@ -42,10 +44,6 @@ interface BattlePageProps {
 
 const DEFAULT_BATTLE_QUESTIONS = 5;
 const DEFAULT_TIME_PER_QUESTION = 30;
-const TRAINING_CORRECT_CHANCE = { easy: 0.4, normal: 0.65, hard: 0.85 };
-
-type TrainingDifficulty = keyof typeof TRAINING_CORRECT_CHANCE;
-type TrainingBattle = { mode: Extract<BattleMode, 'training'>; difficulty: TrainingDifficulty };
 
 type BattleStage = 'lobby' | 'waiting' | 'battle' | 'left' | 'result';
 
@@ -74,9 +72,9 @@ const secondaryBtn =
   'inline-flex items-center justify-center gap-2 rounded-full bg-indigo-50 px-6 py-3 text-sm font-semibold text-indigo-700 transition hover:bg-indigo-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-violet-400 disabled:opacity-50 dark:bg-white/10 dark:text-slate-200 dark:hover:bg-white/15';
 
 const LOCAL_TEXT = {
-  vi: { replay: 'Chơi lại', playNext: 'Chơi tiếp', hint: 'Hãy ôn lại các câu hỏi chưa đúng rồi thử lại nhé!' },
-  en: { replay: 'Play again', playNext: 'Play next', hint: 'Review the questions you missed and try again!' },
-  ja: { replay: 'もう一度', playNext: '次へ', hint: '間違えた問題を復習して、もう一度挑戦しましょう！' },
+  vi: 'Hãy ôn lại các câu hỏi chưa đúng rồi thử lại nhé!',
+  en: 'Review the questions you missed and try again!',
+  ja: '間違えた問題を復習して、もう一度挑戦しましょう！',
 };
 
 function CrownIcon({ className = '' }: { className?: string }) {
@@ -150,14 +148,18 @@ function Stat({ icon: Icon, tint, label, value }: { icon: typeof Timer; tint: st
 export default function BattlePage({ currentPage, onNavigate }: BattlePageProps) {
   const { profile } = useAuth();
   const { language } = useLanguage();
-  const ranked = useRankedMatchmaking(isSupabaseEnabled ? profile?.id : undefined);
+  const [training, setTraining] = useState<{ id: number; questions: Question[]; difficulty: TrainingDifficulty } | null>(null);
+  const trainingSession = useRef(0);
+  const trainingActive = useRef(false);
+  const startingTraining = useRef(false);
+  const inTraining = training !== null;
+  const onlinePlayer = isSupabaseEnabled && !inTraining ? profile?.id : undefined;
+  const ranked = useRankedMatchmaking(onlinePlayer);
   const [stage, setStage] = useState<BattleStage>('lobby');
-  const privateRooms = usePrivateRoom(isSupabaseEnabled && stage === 'lobby' ? profile?.id : undefined);
+  const privateRooms = usePrivateRoom(stage === 'lobby' ? onlinePlayer : undefined);
   const [rooms, setRooms] = useState<BattleRoom[]>([]);
   const [activeRoom, setActiveRoom] = useState<BattleRoom | null>(null);
-  const [localBattle, setLocalBattle] = useState<TrainingBattle | null>(null);
   const [trainingDifficulty, setTrainingDifficulty] = useState<TrainingDifficulty>('normal');
-  const systemBattle = localBattle?.mode === 'training';
   const [questions, setQuestions] = useState<Question[]>([]);
   const [answers, setAnswers] = useState<BattleAnswerRow[]>([]);
   const [currentIndex, setCurrentIndex] = useState(0);
@@ -188,6 +190,7 @@ export default function BattlePage({ currentPage, onNavigate }: BattlePageProps)
   currentRoomId.current = activeRoomId;
 
   useEffect(() => () => {
+    trainingSession.current += 1;
     currentRoomId.current = undefined;
     window.clearTimeout(advanceTimer.current);
   }, []);
@@ -196,9 +199,7 @@ export default function BattlePage({ currentPage, onNavigate }: BattlePageProps)
   const activeCreatorId = activeRoom?.creator_id;
   const activeOpponentId = activeRoom?.opponent_id;
   const opponentId = isCreator ? activeRoom?.opponent_id : activeRoom?.creator_id;
-  const opponentName = systemBattle
-    ? language === 'vi' ? 'Máy' : language === 'ja' ? 'コンピューター' : 'Computer'
-    : opponentId ? profileNames[opponentId] ?? translate(language, 'ui.opponent') : translate(language, 'ui.opponent');
+  const opponentName = opponentId ? profileNames[opponentId] ?? translate(language, 'ui.opponent') : translate(language, 'ui.opponent');
   const opponentAvatarUrl = opponentId ? profileAvatars[opponentId] : null;
   const myAnswerCount = answers.filter(answer => answer.user_id === profile?.id).length;
   const opponentAnswerCount = answers.filter(answer => answer.user_id === opponentId).length;
@@ -211,9 +212,7 @@ export default function BattlePage({ currentPage, onNavigate }: BattlePageProps)
     () => [...(question?.answer_choices ?? [])].sort((a, b) => a.sort_order - b.sort_order),
     [question],
   );
-  const selectedCorrect = answered && choices.find(choice => choice.id === selectedChoiceId)?.is_correct;
   const roomTimeLimit = activeRoom?.time_per_question_seconds ?? DEFAULT_TIME_PER_QUESTION;
-  const timePct = (timeLeft / roomTimeLimit) * 100;
 
   const loadBalance = useCallback(async () => {
     if (!profile) return;
@@ -250,13 +249,13 @@ export default function BattlePage({ currentPage, onNavigate }: BattlePageProps)
   }, []);
 
   const loadRooms = useCallback(async () => {
-    if (!isSupabaseEnabled || !profile?.id) return;
+    if (!isSupabaseEnabled || !profile?.id || startingTraining.current || trainingActive.current) return;
     const playerId = profile.id;
     const roomAtRequest = currentRoomId.current;
     try {
       await expireStaleBattleRooms();
     } catch (expirationError) {
-      if (currentRoomId.current !== roomAtRequest) return;
+      if (currentRoomId.current !== roomAtRequest || startingTraining.current || trainingActive.current) return;
       setError(expirationError instanceof Error ? expirationError.message : 'Unable to expire old battle rooms.');
       return;
     }
@@ -266,7 +265,7 @@ export default function BattlePage({ currentPage, onNavigate }: BattlePageProps)
       .or(`and(status.in.(waiting,active),creator_id.eq.${playerId}),and(status.eq.active,opponent_id.eq.${playerId})`)
       .order('created_at', { ascending: false })
       .limit(10);
-    if (currentRoomId.current !== roomAtRequest) return;
+    if (currentRoomId.current !== roomAtRequest || startingTraining.current || trainingActive.current) return;
     if (roomError) {
       setError(roomError.message);
       return;
@@ -387,20 +386,20 @@ export default function BattlePage({ currentPage, onNavigate }: BattlePageProps)
   refreshRoomRef.current = refreshActiveRoom;
 
   useEffect(() => {
-    if (systemBattle) return;
+    if (inTraining) return;
     void loadRooms();
     void loadBalance();
     void loadRankings();
-  }, [loadBalance, loadRankings, loadRooms, systemBattle]);
+  }, [inTraining, loadBalance, loadRankings, loadRooms]);
 
   useEffect(() => {
-    if (!isSupabaseEnabled || !profile?.id) {
+    if (!onlinePlayer) {
       setOnlineUserCount(null);
       return;
     }
 
     const presenceChannel = supabase.channel('battle-online-users', {
-      config: { presence: { key: profile.id } },
+      config: { presence: { key: onlinePlayer } },
     });
 
     presenceChannel
@@ -415,7 +414,7 @@ export default function BattlePage({ currentPage, onNavigate }: BattlePageProps)
       .subscribe(status => {
         if (status === 'SUBSCRIBED') {
           void presenceChannel.track({
-            user_id: profile.id,
+            user_id: onlinePlayer,
             online_at: new Date().toISOString(),
           });
         }
@@ -425,7 +424,7 @@ export default function BattlePage({ currentPage, onNavigate }: BattlePageProps)
       void presenceChannel.untrack();
       void supabase.removeChannel(presenceChannel);
     };
-  }, [profile?.id]);
+  }, [onlinePlayer]);
 
   useEffect(() => {
     if (profile) {
@@ -440,7 +439,7 @@ export default function BattlePage({ currentPage, onNavigate }: BattlePageProps)
   }, [activeCreatorId, activeOpponentId, loadProfileNames]);
 
   useEffect(() => {
-    if (!isSupabaseEnabled || !activeRoomId || systemBattle) return;
+    if (!isSupabaseEnabled || !activeRoomId || inTraining) return;
     const refresh = () => { void refreshRoomRef.current(); };
     refresh();
     const interval = window.setInterval(refresh, 2500);
@@ -458,7 +457,7 @@ export default function BattlePage({ currentPage, onNavigate }: BattlePageProps)
       window.clearTimeout(advanceTimer.current);
       void supabase.removeChannel(channel);
     };
-  }, [activeRoomId, systemBattle]);
+  }, [activeRoomId, inTraining]);
 
   useEffect(() => {
     const deadline = activeRoom?.abandonment_deadline_at;
@@ -476,10 +475,10 @@ export default function BattlePage({ currentPage, onNavigate }: BattlePageProps)
   }, [activeRoom?.abandonment_deadline_at]);
 
   useEffect(() => {
-    if (stage !== 'lobby') return;
+    if (stage !== 'lobby' || inTraining) return;
     const interval = window.setInterval(() => { void loadRooms(); }, 5000);
     return () => window.clearInterval(interval);
-  }, [loadRooms, stage]);
+  }, [inTraining, loadRooms, stage]);
 
   const maybeCompleteBattle = useCallback(async (room: BattleRoom, answerRows: BattleAnswerRow[]) => {
     if (!profile || !room.opponent_id) return;
@@ -527,52 +526,43 @@ export default function BattlePage({ currentPage, onNavigate }: BattlePageProps)
     }
   }, [activeRoom, answers, maybeCompleteBattle, waitingForOpponent]);
 
-  async function startSystemBattle(count: number, seconds: number, difficulty: TrainingDifficulty = 'normal') {
-    if (!profile) return;
+  async function startTrainingBattle(difficulty: TrainingDifficulty) {
+    if (!profile || startingTraining.current) return;
+    startingTraining.current = true;
+    const sessionId = ++trainingSession.current;
     setLoading(true);
     setError('');
     try {
       const catalog = await loadQuestionCatalog();
-      const selectedQuestions = shuffleItems(catalog).slice(0, count);
-      if (selectedQuestions.length < count) throw new Error(translate(language, 'ui.loadBattleQuestions'));
-      const ids = selectedQuestions.map(item => item.id);
-      const room: BattleRoom = {
-        id: `system-${Date.now()}`,
-        creator_id: profile.id,
-        opponent_id: 'system-opponent',
-        subject_id: null,
-        status: 'active',
-        creator_score: 0,
-        opponent_score: 0,
-        wager_points: 0,
-        question_ids: ids,
-        time_per_question_seconds: seconds,
-        winner_id: null,
-        created_at: new Date().toISOString(),
-        started_at: new Date().toISOString(),
-        completed_at: null,
-      };
-      setLocalBattle({ mode: 'training', difficulty });
-      setActiveRoom(room);
-      setQuestions(selectedQuestions);
-      setAnswers([]);
-      setCurrentIndex(0);
-      setSelectedChoiceId(null);
-      setAnswered(false);
-      setWaitingForOpponent(false);
-      setTimeLeft(seconds);
-      setStage('battle');
+      if (trainingSession.current !== sessionId) return;
+      const playable = catalog.filter(question => question.answer_choices?.some(choice => choice.is_correct));
+      const selectedQuestions = shuffleItems(playable).slice(0, DEFAULT_BATTLE_QUESTIONS);
+      if (selectedQuestions.length < DEFAULT_BATTLE_QUESTIONS) throw new Error(translate(language, 'ui.loadBattleQuestions'));
+      trainingActive.current = true;
+      setTraining({ id: sessionId, difficulty, questions: selectedQuestions });
     } catch (startError) {
-      setError(getErrorMessage(startError, translate(language, 'ui.loadBattleQuestions')));
+      if (trainingSession.current === sessionId) setError(getErrorMessage(startError, translate(language, 'ui.loadBattleQuestions')));
     } finally {
-      setLoading(false);
+      if (trainingSession.current === sessionId) {
+        startingTraining.current = false;
+        setLoading(false);
+      }
     }
+  }
+
+  function leaveTraining() {
+    trainingSession.current += 1;
+    startingTraining.current = false;
+    trainingActive.current = false;
+    setTraining(null);
+    setLoading(false);
+    setError('');
   }
 
   async function leaveRankedSearch(destination?: Page | 'training') {
     const next = await ranked.cancel();
     if (!next || next.status === 'offer' || next.status === 'active' || next.status === 'searching') return;
-    if (destination === 'training') await startSystemBattle(DEFAULT_BATTLE_QUESTIONS, DEFAULT_TIME_PER_QUESTION, trainingDifficulty);
+    if (destination === 'training') await startTrainingBattle(trainingDifficulty);
     else if (destination) onNavigate(destination);
   }
 
@@ -597,17 +587,6 @@ export default function BattlePage({ currentPage, onNavigate }: BattlePageProps)
 
   async function confirmLeaveBattle() {
     if (!activeRoom) return;
-    if (systemBattle) {
-      window.clearTimeout(advanceTimer.current);
-      setLeaveConfirmationOpen(false);
-      setLocalBattle(null);
-      setActiveRoom(null);
-      setQuestions([]);
-      setAnswers([]);
-      setWaitingForOpponent(false);
-      setStage('lobby');
-      return;
-    }
     setLoading(true);
     setError('');
     try {
@@ -670,57 +649,6 @@ export default function BattlePage({ currentPage, onNavigate }: BattlePageProps)
     setAnswered(true);
     setError('');
     try {
-      if (localBattle?.mode === 'training') {
-        const answerChoices = question.answer_choices ?? [];
-        const playerCorrect = Boolean(answerChoices.find(choice => choice.id === choiceId)?.is_correct);
-        const botAnswersCorrectly = Math.random() < TRAINING_CORRECT_CHANCE[localBattle.difficulty];
-        const correctChoice = answerChoices.find(choice => choice.is_correct);
-        const wrongChoices = answerChoices.filter(choice => !choice.is_correct);
-        const botChoice = botAnswersCorrectly
-          ? correctChoice?.id ?? null
-          : wrongChoices[Math.floor(Math.random() * wrongChoices.length)]?.id ?? null;
-        const playerId = profile?.id ?? activeRoom.creator_id;
-        const botId = activeRoom.opponent_id ?? 'system-opponent';
-        const playerAnswer: BattleAnswerRow = {
-          user_id: playerId,
-          question_id: question.id,
-          selected_choice_id: choiceId,
-          is_correct: playerCorrect,
-        };
-        const botAnswer: BattleAnswerRow = {
-          user_id: botId,
-          question_id: question.id,
-          selected_choice_id: botChoice,
-          is_correct: Boolean(botAnswersCorrectly && correctChoice),
-        };
-        const nextCreatorScore = activeRoom.creator_score + Number(playerCorrect);
-        const nextOpponentScore = activeRoom.opponent_score + Number(botAnswer.is_correct);
-        const isLastQuestion = currentIndex + 1 >= questions.length;
-        const nextRoom: BattleRoom = {
-          ...activeRoom,
-          creator_score: nextCreatorScore,
-          opponent_score: nextOpponentScore,
-          status: isLastQuestion ? 'completed' : 'active',
-          winner_id: isLastQuestion
-            ? nextCreatorScore === nextOpponentScore ? null : nextCreatorScore > nextOpponentScore ? activeRoom.creator_id : botId
-            : null,
-        };
-        setActiveRoom(nextRoom);
-        setAnswers(current => [...current, playerAnswer, botAnswer]);
-        advanceTimer.current = window.setTimeout(() => {
-          if (currentRoomId.current !== activeRoom.id) return;
-          if (isLastQuestion) {
-            setStage('result');
-          } else {
-            setCurrentIndex(currentIndex + 1);
-            setSelectedChoiceId(null);
-            setAnswered(false);
-            setTimeLeft(roomTimeLimit);
-          }
-        }, 1000);
-        return;
-      }
-
       const room = await submitOnlineBattleAnswer(activeRoom.id, question.id, choiceId);
       persisted = true;
       notifyPracticeProgressChanged();
@@ -744,7 +672,7 @@ export default function BattlePage({ currentPage, onNavigate }: BattlePageProps)
     } finally {
       submittingAnswer.current = false;
     }
-  }, [activeRoom, answered, currentIndex, loadRoomAnswers, localBattle, profile?.id, question, questions.length, resetQuestionState, roomTimeLimit]);
+  }, [activeRoom, answered, currentIndex, loadRoomAnswers, question, questions.length, resetQuestionState]);
 
   useEffect(() => {
     if (stage !== 'battle' || answered || waitingForOpponent) return;
@@ -763,6 +691,19 @@ export default function BattlePage({ currentPage, onNavigate }: BattlePageProps)
       {translateMessage(language, error)}
     </div>
   );
+
+  if (training) {
+    return (
+      <Layout currentPage={currentPage} onNavigate={onNavigate} title={translate(language, 'battlePage.trainingBattle')} subtitle={translate(language, 'battlePage.battle')}>
+        <div className="mx-auto max-w-2xl space-y-4">
+          {errorBox}
+          <TrainingBattle key={training.id} questions={training.questions} difficulty={training.difficulty}
+            seconds={DEFAULT_TIME_PER_QUESTION} playerName={profile?.name ?? translate(language, 'ui.you')} loading={loading}
+            onLeave={leaveTraining} onReplay={() => void startTrainingBattle(training.difficulty)} />
+        </div>
+      </Layout>
+    );
+  }
 
   const rankedStatus = ranked.status;
   if (stage === 'lobby' && (rankedStatus?.status === 'searching' || rankedStatus?.status === 'offer' || rankedStatus?.status === 'active')) {
@@ -857,7 +798,7 @@ export default function BattlePage({ currentPage, onNavigate }: BattlePageProps)
             </label>
             <button
               type="button"
-              onClick={() => void startSystemBattle(DEFAULT_BATTLE_QUESTIONS, DEFAULT_TIME_PER_QUESTION, trainingDifficulty)}
+              onClick={() => void startTrainingBattle(trainingDifficulty)}
               disabled={loading || ranked.busy || privateRooms.busy || !profile}
               className={`${primaryBtn} ${noTapHighlight} px-4 py-2.5`}
             >
@@ -1090,26 +1031,16 @@ export default function BattlePage({ currentPage, onNavigate }: BattlePageProps)
     const totalQuestions = activeRoom?.question_ids.length ?? questions.length;
     const myCorrect = answers.filter(answer => answer.user_id === profile?.id && answer.is_correct).length;
     const title = won ? translate(language, 'ui.victory') : draw ? translate(language, 'ui.draw') : translate(language, 'ui.defeat');
-    const subtitle = systemBattle
-      ? draw
-        ? (language === 'vi' ? 'Bạn hòa với Hệ thống.' : language === 'ja' ? 'システムと引き分けました。' : 'You tied with the system.')
-        : won
-          ? (language === 'vi' ? 'Bạn đã thắng Hệ thống!' : language === 'ja' ? 'システムに勝ちました！' : 'You beat the system!')
-          : (language === 'vi' ? 'Hệ thống thắng trận này.' : language === 'ja' ? 'システムの勝ちです。' : 'The system won this round.')
-      : draw ? translate(language, 'ui.drawRefund') : won ? translate(language, 'ui.wonWager') : translate(language, 'ui.lostWager');
+    const subtitle = draw ? translate(language, 'ui.drawRefund') : won ? translate(language, 'ui.wonWager') : translate(language, 'ui.lostWager');
     const myName = profile?.name ?? translate(language, 'ui.you');
     const backToLobby = () => {
       setStage('lobby');
-      setLocalBattle(null);
       setActiveRoom(null);
       setQuestions([]);
       setAnswers([]);
       setWaitingForOpponent(false);
       void loadRooms();
       void loadBalance();
-    };
-    const replay = () => {
-      if (activeRoom && localBattle) void startSystemBattle(activeRoom.question_ids.length, roomTimeLimit, localBattle.difficulty);
     };
     const seconds = translate(language, 'ui.seconds', { count: roomTimeLimit });
 
@@ -1134,23 +1065,19 @@ export default function BattlePage({ currentPage, onNavigate }: BattlePageProps)
               <Stat icon={CheckCircle} tint="text-emerald-500" label={translate(language, 'ui.battleCorrect')} value={`${myCorrect}/${totalQuestions}`} />
               <Stat icon={Timer} tint="text-indigo-400" label={translate(language, 'ui.perQuestion')} value={seconds} />
               <Stat
-                icon={systemBattle ? ListChecks : Flame}
-                tint={systemBattle ? 'text-sky-500' : 'text-orange-500'}
-                label={translate(language, systemBattle ? 'ui.battleCorrect' : 'ui.pointsAdded')}
-                value={systemBattle ? `${opponentScore}/${totalQuestions}` : formatCoinAmount(language, pointsAdded, true)}
+                icon={Flame}
+                tint="text-orange-500"
+                label={translate(language, 'ui.pointsAdded')}
+                value={formatCoinAmount(language, pointsAdded, true)}
               />
             </div>
 
-            {!systemBattle && <p className={`relative mt-4 text-xs font-medium ${mute}`}>{translate(language, 'ui.balance', { count: balance.toLocaleString(locale) })}</p>}
+            <p className={`relative mt-4 text-xs font-medium ${mute}`}>{translate(language, 'ui.balance', { count: balance.toLocaleString(locale) })}</p>
             <div className="relative mt-4 grid grid-cols-2 gap-3">
               <button type="button" onClick={backToLobby} className={`${noTapHighlight} inline-flex items-center justify-center gap-2 rounded-full bg-transparent px-4 py-3.5 text-sm font-bold text-indigo-600 ring-2 ring-indigo-300 transition hover:bg-indigo-50 focus:outline-none focus-visible:ring-violet-500 dark:text-indigo-200 dark:ring-indigo-400/40 dark:hover:bg-white/5`}>
                 <ArrowLeft className="h-4 w-4" />
                 {translate(language, 'ui.backLobby')}
               </button>
-              {systemBattle && <button type="button" onClick={replay} disabled={loading} className={`${primaryBtn} ${noTapHighlight} px-4 py-3.5`}>
-                <RotateCcw className="h-4 w-4" />
-                {localText.playNext}
-              </button>}
             </div>
             {error && <p role="alert" className="relative mt-3 text-sm font-medium text-rose-500">{translateMessage(language, error)}</p>}
           </div>
@@ -1183,28 +1110,24 @@ export default function BattlePage({ currentPage, onNavigate }: BattlePageProps)
             <Stat icon={ListChecks} tint="text-indigo-400" label={translate(language, 'ui.questions')} value={`${totalQuestions}`} />
             <Stat icon={Timer} tint="text-indigo-400" label={translate(language, 'ui.perQuestion')} value={seconds} />
             <Stat
-              icon={systemBattle ? ListChecks : Coins}
-              tint={systemBattle ? 'text-sky-500' : 'text-amber-500'}
-              label={translate(language, systemBattle ? 'ui.battleCorrect' : draw ? 'ui.pointsAdded' : 'ui.pointsDeducted')}
-              value={systemBattle ? `${opponentScore}/${totalQuestions}` : formatCoinAmount(language, draw ? pointsAdded : -pointsDeducted, true)}
+              icon={Coins}
+              tint="text-amber-500"
+              label={translate(language, draw ? 'ui.pointsAdded' : 'ui.pointsDeducted')}
+              value={formatCoinAmount(language, draw ? pointsAdded : -pointsDeducted, true)}
             />
           </div>
 
           <div className={`${panel} flex items-center gap-4 p-4 text-left`}>
             <Lightbulb className="h-8 w-8 shrink-0 text-amber-400" />
-            <p className={`text-sm ${mute}`}>{localText.hint}</p>
+            <p className={`text-sm ${mute}`}>{localText}</p>
           </div>
 
-          {!systemBattle && <p className={`text-xs font-medium ${mute}`}>{translate(language, 'ui.balance', { count: balance.toLocaleString(locale) })}</p>}
+          <p className={`text-xs font-medium ${mute}`}>{translate(language, 'ui.balance', { count: balance.toLocaleString(locale) })}</p>
           <div className="grid grid-cols-2 gap-3">
             <button type="button" onClick={backToLobby} className={`${noTapHighlight} inline-flex items-center justify-center gap-2 rounded-full bg-transparent px-6 py-3.5 text-sm font-bold text-indigo-600 ring-2 ring-indigo-300 transition hover:bg-indigo-50 focus:outline-none focus-visible:ring-violet-500 dark:text-indigo-200 dark:ring-indigo-400/40 dark:hover:bg-white/5`}>
               <ArrowLeft className="h-4 w-4" />
               {translate(language, 'ui.backLobby')}
             </button>
-            {systemBattle && <button type="button" onClick={replay} disabled={loading} className={`${primaryBtn} ${noTapHighlight} py-3.5`}>
-              <RotateCcw className="h-4 w-4" />
-              {localText.replay}
-            </button>}
           </div>
           {error && <p role="alert" className="text-sm font-medium text-rose-500">{translateMessage(language, error)}</p>}
         </div>
@@ -1213,7 +1136,6 @@ export default function BattlePage({ currentPage, onNavigate }: BattlePageProps)
   }
 
   // ================= BATTLE =================
-  const urgent = timeLeft <= 10;
   return (
     <Layout currentPage={currentPage} onNavigate={onNavigate} title={translate(language, 'battlePage.battleInProgress')} subtitle={translate(language, 'battlePage.battle')}>
       <div className="mx-auto max-w-2xl space-y-4">
@@ -1236,7 +1158,7 @@ export default function BattlePage({ currentPage, onNavigate }: BattlePageProps)
         <div className="flex justify-end">
           <button
             type="button"
-            onClick={() => systemBattle ? void confirmLeaveBattle() : setLeaveConfirmationOpen(true)}
+            onClick={() => setLeaveConfirmationOpen(true)}
             disabled={loading || activeRoom?.abandoning_user_id === opponentId}
             className={`${noTapHighlight} inline-flex items-center gap-2 rounded-full px-4 py-2 text-xs font-bold text-rose-600 ring-1 ring-rose-200 transition hover:bg-rose-50 disabled:cursor-not-allowed disabled:opacity-40 dark:text-rose-300 dark:ring-rose-400/30 dark:hover:bg-rose-500/10`}
           >
@@ -1245,31 +1167,9 @@ export default function BattlePage({ currentPage, onNavigate }: BattlePageProps)
           </button>
         </div>
 
-        {/* Scoreboard */}
-        <div className={`${panel} overflow-hidden`}>
-          <div className="grid grid-cols-[1fr_auto_1fr] items-center gap-3 px-5 py-5 sm:px-8">
-            <div className="min-w-0">
-              <p className={`truncate text-sm font-semibold ${mute}`}>{profile?.name ?? translate(language, 'ui.you')}</p>
-              <p className="text-5xl font-black tabular-nums text-indigo-600 dark:text-indigo-300">{playerScore}</p>
-            </div>
-            <div className="flex flex-col items-center">
-              <span className={`flex h-14 w-14 items-center justify-center rounded-full text-2xl font-black tabular-nums text-white ring-4 transition-colors ${urgent ? 'bg-rose-500 ring-rose-500/25' : 'bg-gradient-to-br from-violet-500 to-indigo-600 ring-violet-500/25'}`}>
-                {timeLeft}
-              </span>
-              <p className={`mt-2 text-xs font-semibold tabular-nums ${mute}`}>{currentIndex + 1} / {questions.length}</p>
-            </div>
-            <div className="min-w-0 text-right">
-              <p className={`truncate text-sm font-semibold ${mute}`}>{opponentName}</p>
-              <p className="text-5xl font-black tabular-nums text-sky-500 dark:text-sky-300">{opponentScore}</p>
-            </div>
-          </div>
-          <div className="h-1.5 bg-indigo-100 dark:bg-white/10" role="progressbar" aria-valuemin={0} aria-valuemax={roomTimeLimit} aria-valuenow={timeLeft}>
-            <div
-              className={`h-full transition-[width] duration-1000 ease-linear ${urgent ? 'bg-rose-500' : 'bg-gradient-to-r from-violet-500 to-sky-400'}`}
-              style={{ width: `${Math.max(0, Math.min(100, timePct))}%` }}
-            />
-          </div>
-        </div>
+        <BattleScoreboard playerName={profile?.name ?? translate(language, 'ui.you')} opponentName={opponentName}
+          playerScore={playerScore} opponentScore={opponentScore} secondsLeft={timeLeft} roundSeconds={roomTimeLimit}
+          questionNumber={currentIndex + 1} questionCount={questions.length} />
 
         {waitingForOpponent ? (
           <div className={`${panel} p-10 text-center`}>
@@ -1286,53 +1186,9 @@ export default function BattlePage({ currentPage, onNavigate }: BattlePageProps)
             <p className={`mt-2 text-sm ${mute}`}>{translate(language, 'ui.settleHelp')}</p>
           </div>
         ) : (
-          <>
-            <div className={`${panel} p-6 sm:p-8`}>
-              <p className="mb-4 inline-block rounded-full bg-indigo-100 px-3 py-1 text-xs font-bold text-indigo-700 dark:bg-indigo-500/20 dark:text-indigo-200">
-                {translate(language, 'ui.questionNumber', { count: currentIndex + 1 })}
-              </p>
-              <p className={`whitespace-pre-line text-lg font-medium leading-relaxed ${strong}`}>{question?.question_text}</p>
-              <QuestionImage question={question} />
-            </div>
-
-            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-              {choices.map((choice, idx) => {
-                let cls = 'bg-white ring-1 ring-indigo-200 hover:ring-violet-400 hover:bg-violet-50/50 dark:bg-[#0f1530] dark:ring-indigo-400/20 dark:hover:bg-indigo-500/10 dark:hover:ring-violet-400';
-                let badge = 'bg-slate-100 text-slate-500 dark:bg-white/10 dark:text-slate-300';
-                if (answered) {
-                  if (choice.is_correct) { cls = 'bg-emerald-50 ring-2 ring-emerald-500 dark:bg-emerald-500/15'; badge = 'bg-emerald-500 text-white'; }
-                  else if (choice.id === selectedChoiceId) { cls = 'bg-rose-50 ring-2 ring-rose-400 dark:bg-rose-500/15'; badge = 'bg-rose-500 text-white'; }
-                  else { cls = 'bg-[#f8f7ff] ring-1 ring-indigo-50 opacity-50 dark:bg-white/5 dark:ring-white/5'; }
-                }
-                return (
-                  <button type="button"
-                    key={choice.id}
-                    onClick={() => void handleAnswer(choice.id)}
-                    disabled={answered}
-                    className={`${noTapHighlight} flex items-start gap-3 rounded-2xl p-4 text-left transition focus:outline-none focus-visible:ring-2 focus-visible:ring-violet-500 disabled:cursor-default ${cls}`}
-                  >
-                    <span className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-xl text-sm font-extrabold ${badge}`}>
-                      {String.fromCharCode(65 + idx)}
-                    </span>
-                    <span className="min-w-0 flex-1 pt-0.5 text-slate-800 dark:text-slate-100">
-                      <AnswerChoiceContent question={question} choice={choice} displayIndex={idx} />
-                    </span>
-                    {answered && choice.is_correct && <CheckCircle className="h-5 w-5 shrink-0 text-emerald-500" />}
-                    {answered && !choice.is_correct && choice.id === selectedChoiceId && <XCircle className="h-5 w-5 shrink-0 text-rose-500" />}
-                  </button>
-                );
-              })}
-            </div>
-
-            {answered && (
-              <div
-                role="status"
-                className={`rounded-2xl px-4 py-3 text-center text-sm font-bold ring-1 ${selectedCorrect ? 'bg-emerald-50 text-emerald-700 ring-emerald-100 dark:bg-emerald-500/10 dark:text-emerald-300 dark:ring-emerald-400/20' : 'bg-rose-50 text-rose-700 ring-rose-100 dark:bg-rose-500/10 dark:text-rose-300 dark:ring-rose-400/20'}`}
-              >
-                {selectedCorrect ? translate(language, 'ui.correct') : translate(language, 'ui.incorrect', { answer: choices.find(choice => choice.is_correct)?.choice_text ?? '' })}
-              </div>
-            )}
-          </>
+          <BattleRoundQuestion question={question} choices={choices} questionNumber={currentIndex + 1}
+            selectedChoiceId={selectedChoiceId} locked={answered} revealed={answered}
+            onAnswer={choiceId => void handleAnswer(choiceId)} />
         )}
       </div>
 
