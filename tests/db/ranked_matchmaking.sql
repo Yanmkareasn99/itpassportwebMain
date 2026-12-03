@@ -120,7 +120,7 @@ BEGIN
 
   PERFORM public.respond_to_ranked_offer(offer_id, true);
   PERFORM pg_temp.sign_in(1);
-  PERFORM pg_temp.assert_true(public.respond_to_ranked_offer(offer_id, true)->>'state' = 'active', 'second acceptance activates the match');
+  PERFORM pg_temp.assert_true(public.respond_to_ranked_offer(offer_id, true)->>'state' = 'countdown', 'second acceptance starts the synchronized countdown');
   PERFORM pg_temp.assert_true(public.cancel_ranked_matchmaking(first_search)->>'status' = 'active', 'cancellation after activation returns the committed match');
   PERFORM pg_temp.assert_true((SELECT count(*) = 2 AND sum(amount) = 100 FROM battle_v3.battle_escrow WHERE match_id = offer_id)
     AND NOT EXISTS (SELECT 1 FROM public.battle_matchmaking_queue WHERE ranked_offer_id = offer_id), 'escrow is reserved once and both queue rows are removed');

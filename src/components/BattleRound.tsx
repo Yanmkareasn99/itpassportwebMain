@@ -1,7 +1,7 @@
 import { CheckCircle, XCircle } from 'lucide-react';
 import { useLanguage } from '../contexts/LanguageContext';
 import { translate } from '../i18n';
-import type { AnswerChoice, Question } from '../types';
+import type { ChoiceMediaData, QuestionMediaData } from '../lib/questionImages';
 import { AnswerChoiceContent, QuestionImage } from './QuestionMedia';
 
 const panel = 'rounded-3xl bg-white ring-1 ring-indigo-100 shadow-[0_2px_14px_rgba(99,102,241,0.08)] dark:bg-[#0f1530] dark:ring-indigo-400/15 dark:shadow-none';
@@ -51,8 +51,8 @@ export function BattleScoreboard({
 }
 
 export function BattleRoundQuestion({ question, choices, questionNumber, selectedChoiceId, locked, revealed, feedback, onAnswer }: {
-  question: Question | undefined;
-  choices: AnswerChoice[];
+  question: QuestionMediaData | undefined;
+  choices: (ChoiceMediaData & { id: string; is_correct: boolean })[];
   questionNumber: number;
   selectedChoiceId: string | null;
   locked: boolean;
