@@ -1,7 +1,9 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { ArrowLeft, ArrowRight, CheckCircle, Coins, Flame, Lightbulb, ListChecks, Play, RefreshCw, RotateCcw, Swords, Tag, Timer, Trophy, User, Users, X, XCircle, Zap } from 'lucide-react';
+import { ArrowLeft, CheckCircle, Coins, Flame, Lightbulb, ListChecks, Play, RefreshCw, RotateCcw, Swords, Timer, Trophy, User, XCircle } from 'lucide-react';
 import BattlePlayerRank from '../components/BattlePlayerRank';
+import PrivateRoomEntry from '../components/PrivateRoomEntry';
+import PrivateRoomPanel from '../components/PrivateRoomPanel';
 import { RankedOfferDetails } from '../components/RankedOfferPanel';
 import RankedSearchPanel from '../components/RankedSearchPanel';
 import Layout from '../components/Layout';
@@ -17,11 +19,9 @@ import {
   BATTLE_ROOM_TIMEOUT_MINUTES,
   cancelOnlineBattleRoom,
   completeOnlineBattleRoom,
-  createOnlineBattleRoom,
   expireAbandonedBattleRooms,
   expireStaleBattleRooms,
   getPointBalance,
-  joinOnlineBattleRoom,
   leaveActiveBattleRoom,
   rejoinActiveBattleRoom,
   submitOnlineBattleAnswer,
@@ -31,7 +31,9 @@ import { loadQuestionCatalog, loadQuestionsByIds } from '../lib/practice';
 import { notifyPracticeProgressChanged } from '../lib/practiceProgressEvents';
 import { shuffleItems } from '../lib/questionRandomization';
 import { getErrorMessage } from '../lib/errorHandling';
+import { canLeavePrivateRoom } from '../lib/privateRooms';
 import { useRankedMatchmaking } from '../lib/useRankedMatchmaking';
+import { usePrivateRoom } from '../lib/usePrivateRoom';
 
 interface BattlePageProps {
   currentPage: Page;
@@ -40,7 +42,6 @@ interface BattlePageProps {
 
 const DEFAULT_BATTLE_QUESTIONS = 5;
 const DEFAULT_TIME_PER_QUESTION = 30;
-const DEFAULT_WAGER_POINTS = 50;
 const TRAINING_CORRECT_CHANCE = { easy: 0.4, normal: 0.65, hard: 0.85 };
 
 type TrainingDifficulty = keyof typeof TRAINING_CORRECT_CHANCE;
@@ -72,17 +73,10 @@ const primaryBtn =
 const secondaryBtn =
   'inline-flex items-center justify-center gap-2 rounded-full bg-indigo-50 px-6 py-3 text-sm font-semibold text-indigo-700 transition hover:bg-indigo-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-violet-400 disabled:opacity-50 dark:bg-white/10 dark:text-slate-200 dark:hover:bg-white/15';
 
-// Strings for the join by code card and 1 vs 1 title.
-const LOCAL_TEXT: Record<string, { joinTitle: string; joinHelp: string; codePlaceholder: string; joinBtn: string; codeNotFound: string; replay: string; playNext: string; hint: string; oneVsOne: string; close: string }> = {
-  vi: { joinTitle: 'Tham gia phòng đấu', joinHelp: 'Nhập mã phòng để tham gia trận đấu của người khác.', codePlaceholder: 'Nhập mã phòng...', joinBtn: 'Tham gia', codeNotFound: 'Không tìm thấy phòng với mã này.', replay: 'Chơi lại', playNext: 'Chơi tiếp', hint: 'Hãy ôn lại các câu hỏi chưa đúng rồi thử lại nhé!', oneVsOne: 'Đấu 1 vs 1', close: 'Đóng' },
-  en: { joinTitle: 'Join a battle room', joinHelp: "Enter a room code to join someone else's battle.", codePlaceholder: 'Enter room code...', joinBtn: 'Join', codeNotFound: 'No room found with this code.', replay: 'Play again', playNext: 'Play next', hint: 'Review the questions you missed and try again!', oneVsOne: '1 vs 1 Battle', close: 'Close' },
-  ja: { joinTitle: 'ルームに参加', joinHelp: 'ルームコードを入力して対戦に参加しましょう。', codePlaceholder: 'ルームコードを入力...', joinBtn: '参加', codeNotFound: 'このコードのルームが見つかりません。', replay: 'もう一度', playNext: '続ける', hint: '間違えた問題を復習して、もう一度挑戦しよう！', oneVsOne: '1 対 1 バトル', close: '閉じる' },
-};
-
-const LOBBY_TEXT: Record<string, { duelSub: string; joinSub: string }> = {
-  vi: { duelSub: 'Đấu kinh điển', joinSub: 'Nhập mã phòng' },
-  en: { duelSub: 'Classic Duel', joinSub: 'Enter room code' },
-  ja: { duelSub: 'クラシック対戦', joinSub: 'コードで参加' },
+const LOCAL_TEXT = {
+  vi: { replay: 'Chơi lại', playNext: 'Chơi tiếp', hint: 'Hãy ôn lại các câu hỏi chưa đúng rồi thử lại nhé!' },
+  en: { replay: 'Play again', playNext: 'Play next', hint: 'Review the questions you missed and try again!' },
+  ja: { replay: 'もう一度', playNext: '次へ', hint: '間違えた問題を復習して、もう一度挑戦しましょう！' },
 };
 
 function CrownIcon({ className = '' }: { className?: string }) {
@@ -158,6 +152,7 @@ export default function BattlePage({ currentPage, onNavigate }: BattlePageProps)
   const { language } = useLanguage();
   const ranked = useRankedMatchmaking(isSupabaseEnabled ? profile?.id : undefined);
   const [stage, setStage] = useState<BattleStage>('lobby');
+  const privateRooms = usePrivateRoom(isSupabaseEnabled && stage === 'lobby' ? profile?.id : undefined);
   const [rooms, setRooms] = useState<BattleRoom[]>([]);
   const [activeRoom, setActiveRoom] = useState<BattleRoom | null>(null);
   const [localBattle, setLocalBattle] = useState<TrainingBattle | null>(null);
@@ -169,9 +164,6 @@ export default function BattlePage({ currentPage, onNavigate }: BattlePageProps)
   const [selectedChoiceId, setSelectedChoiceId] = useState<string | null>(null);
   const [answered, setAnswered] = useState(false);
   const [timeLeft, setTimeLeft] = useState(DEFAULT_TIME_PER_QUESTION);
-  const [questionCount, setQuestionCount] = useState(DEFAULT_BATTLE_QUESTIONS);
-  const [secondsPerQuestion, setSecondsPerQuestion] = useState(DEFAULT_TIME_PER_QUESTION);
-  const [wagerPoints, setWagerPoints] = useState(DEFAULT_WAGER_POINTS);
   const [balance, setBalance] = useState(0);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
@@ -181,17 +173,14 @@ export default function BattlePage({ currentPage, onNavigate }: BattlePageProps)
   const [rankings, setRankings] = useState<BattleRankingRow[]>([]);
   const [rankingLoading, setRankingLoading] = useState(isSupabaseEnabled);
   const [rankingError, setRankingError] = useState('');
-  const [joinCode, setJoinCode] = useState('');
   const [onlineUserCount, setOnlineUserCount] = useState<number | null>(null);
   const [leaveConfirmationOpen, setLeaveConfirmationOpen] = useState(false);
   const [abandonConfirmationOpen, setAbandonConfirmationOpen] = useState(false);
   const [rejoinSecondsLeft, setRejoinSecondsLeft] = useState(BATTLE_REJOIN_GRACE_SECONDS);
-  const [setupOpen, setSetupOpen] = useState<'create' | 'join' | null>(null);
 
   const submittingAnswer = useRef(false);
   const completingBattle = useRef(false);
   const refreshingRoom = useRef(false);
-  const creatingRoom = useRef(false);
   const cancellingRoom = useRef(false);
   const advanceTimer = useRef<number | undefined>(undefined);
   const activeRoomId = activeRoom?.id;
@@ -202,14 +191,6 @@ export default function BattlePage({ currentPage, onNavigate }: BattlePageProps)
     currentRoomId.current = undefined;
     window.clearTimeout(advanceTimer.current);
   }, []);
-
-  // Lock background scroll while the setup modal is open.
-  useEffect(() => {
-    if (!setupOpen) return;
-    const previous = document.body.style.overflow;
-    document.body.style.overflow = 'hidden';
-    return () => { document.body.style.overflow = previous; };
-  }, [setupOpen]);
 
   const isCreator = activeRoom?.creator_id === profile?.id;
   const activeCreatorId = activeRoom?.creator_id;
@@ -233,8 +214,6 @@ export default function BattlePage({ currentPage, onNavigate }: BattlePageProps)
   const selectedCorrect = answered && choices.find(choice => choice.id === selectedChoiceId)?.is_correct;
   const roomTimeLimit = activeRoom?.time_per_question_seconds ?? DEFAULT_TIME_PER_QUESTION;
   const timePct = (timeLeft / roomTimeLimit) * 100;
-  const isValidWager = Number.isInteger(wagerPoints) && wagerPoints >= 0 && wagerPoints <= balance;
-  const hasInsufficientWagerBalance = Number.isFinite(wagerPoints) && wagerPoints > balance;
 
   const loadBalance = useCallback(async () => {
     if (!profile) return;
@@ -271,7 +250,8 @@ export default function BattlePage({ currentPage, onNavigate }: BattlePageProps)
   }, []);
 
   const loadRooms = useCallback(async () => {
-    if (!isSupabaseEnabled) return;
+    if (!isSupabaseEnabled || !profile?.id) return;
+    const playerId = profile.id;
     const roomAtRequest = currentRoomId.current;
     try {
       await expireStaleBattleRooms();
@@ -283,9 +263,7 @@ export default function BattlePage({ currentPage, onNavigate }: BattlePageProps)
     const { data, error: roomError } = await supabase
       .from('battle_rooms')
       .select('*')
-      .or(profile?.id
-        ? `status.eq.waiting,and(status.eq.active,creator_id.eq.${profile.id}),and(status.eq.active,opponent_id.eq.${profile.id})`
-        : 'status.eq.waiting')
+      .or(`and(status.in.(waiting,active),creator_id.eq.${playerId}),and(status.eq.active,opponent_id.eq.${playerId})`)
       .order('created_at', { ascending: false })
       .limit(10);
     if (currentRoomId.current !== roomAtRequest) return;
@@ -293,9 +271,9 @@ export default function BattlePage({ currentPage, onNavigate }: BattlePageProps)
       setError(roomError.message);
       return;
     }
-    const availableRooms = (data ?? []) as BattleRoom[];
+    const availableRooms = ((data ?? []) as BattleRoom[]).filter(room => room.creator_id === playerId
+      || (room.status === 'active' && room.opponent_id === playerId));
     setRooms(availableRooms);
-    void loadProfileNames(availableRooms.map(room => room.creator_id));
     const creatorRoom = availableRooms.find(room => (
       room.status === 'active'
       && room.creator_id === profile?.id
@@ -305,7 +283,7 @@ export default function BattlePage({ currentPage, onNavigate }: BattlePageProps)
       setActiveRoom(creatorRoom);
       setStage(creatorRoom.abandoning_user_id === profile?.id ? 'left' : 'waiting');
     }
-  }, [loadProfileNames, profile?.id, stage]);
+  }, [profile?.id, stage]);
 
   const loadRankings = useCallback(async () => {
     if (!isSupabaseEnabled) return;
@@ -549,42 +527,6 @@ export default function BattlePage({ currentPage, onNavigate }: BattlePageProps)
     }
   }, [activeRoom, answers, maybeCompleteBattle, waitingForOpponent]);
 
-  async function createRoom(override?: { count: number; seconds: number; wager?: number }) {
-    if (!profile || creatingRoom.current) return;
-    const roomWager = override?.wager ?? wagerPoints;
-    const roomCount = override?.count ?? questionCount;
-    const roomSeconds = override?.seconds ?? secondsPerQuestion;
-    if (roomWager > balance) {
-      setError(translate(language, 'ui.insufficientPoints'));
-      return;
-    }
-    if (!isSupabaseEnabled) {
-      setError('Online battle rooms require Supabase to be enabled.');
-      return;
-    }
-
-    creatingRoom.current = true;
-    setLoading(true);
-    setError('');
-    try {
-      const room = await createOnlineBattleRoom(roomWager, roomCount, roomSeconds);
-      setLocalBattle(null);
-      setActiveRoom(room);
-      void loadProfileNames([room.creator_id]);
-      setQuestions([]);
-      setAnswers([]);
-      setSetupOpen(null);
-      setStage('waiting');
-      await loadBalance();
-      await loadRooms();
-    } catch (createError) {
-      setError(createError instanceof Error ? createError.message : 'Unable to create battle room.');
-    } finally {
-      creatingRoom.current = false;
-      setLoading(false);
-    }
-  }
-
   async function startSystemBattle(count: number, seconds: number, difficulty: TrainingDifficulty = 'normal') {
     if (!profile) return;
     setLoading(true);
@@ -632,28 +574,6 @@ export default function BattlePage({ currentPage, onNavigate }: BattlePageProps)
     if (!next || next.status === 'offer' || next.status === 'active' || next.status === 'searching') return;
     if (destination === 'training') await startSystemBattle(DEFAULT_BATTLE_QUESTIONS, DEFAULT_TIME_PER_QUESTION, trainingDifficulty);
     else if (destination) onNavigate(destination);
-  }
-
-  async function joinRoom(roomId: string) {
-    const selectedRoom = rooms.find(room => room.id === roomId);
-    if (selectedRoom && selectedRoom.wager_points > balance) {
-      setError(translate(language, 'ui.insufficientPoints'));
-      return;
-    }
-    setLoading(true);
-    setError('');
-    try {
-      const room = await joinOnlineBattleRoom(roomId);
-      setLocalBattle(null);
-      setActiveRoom(room);
-      setSetupOpen(null);
-      setStage('waiting');
-      await loadBalance();
-    } catch (joinError) {
-      setError(joinError instanceof Error ? joinError.message : 'Unable to join battle room.');
-    } finally {
-      setLoading(false);
-    }
   }
 
   async function cancelRoom() {
@@ -837,45 +757,12 @@ export default function BattlePage({ currentPage, onNavigate }: BattlePageProps)
   }, [answered, handleAnswer, stage, timeLeft, waitingForOpponent]);
 
   const locale = languageLocales[language];
-  const localText = LOCAL_TEXT[language as string] ?? LOCAL_TEXT.en;
-  const lobbyText = LOBBY_TEXT[language as string] ?? LOBBY_TEXT.en;
-  const canCreateRoom = !loading && isSupabaseEnabled && isValidWager
-    && Number.isInteger(questionCount) && questionCount >= 1 && questionCount <= 20
-    && Number.isInteger(secondsPerQuestion) && secondsPerQuestion >= 5 && secondsPerQuestion <= 300;
-
-  function openSetup(kind: 'create' | 'join') {
-    setSetupOpen(kind);
-    setError('');
-  }
-
-  function joinByCode() {
-    const code = joinCode.trim().replace(/^#/, '').toLowerCase();
-    if (!code) return;
-    const target = rooms.find(room => room.id.toLowerCase().startsWith(code));
-    if (!target) {
-      setError(localText.codeNotFound);
-      return;
-    }
-    if (target.creator_id === profile?.id || target.opponent_id === profile?.id) {
-      setActiveRoom(target);
-      setSetupOpen(null);
-      setStage('waiting');
-      return;
-    }
-    void joinRoom(target.id);
-  }
-
+  const localText = LOCAL_TEXT[language];
   const errorBox = error && (
     <div role="alert" className="rounded-2xl bg-rose-50 px-4 py-3 text-sm font-medium text-rose-700 ring-1 ring-rose-100 dark:bg-rose-500/10 dark:text-rose-300 dark:ring-rose-400/20">
       {translateMessage(language, error)}
     </div>
   );
-
-  const settingRows = [
-    { icon: ListChecks, label: translate(language, 'ui.battleCount'), value: questionCount, set: setQuestionCount, min: 1, max: 20, suffix: '' },
-    { icon: Timer, label: translate(language, 'ui.battleSeconds'), value: secondsPerQuestion, set: setSecondsPerQuestion, min: 5, max: 300, suffix: '' },
-    { icon: Coins, label: translate(language, 'ui.wager'), value: wagerPoints, set: setWagerPoints, min: 0, max: Math.max(balance, 0), suffix: '' },
-  ];
 
   const rankedStatus = ranked.status;
   if (stage === 'lobby' && (rankedStatus?.status === 'searching' || rankedStatus?.status === 'offer' || rankedStatus?.status === 'active')) {
@@ -902,6 +789,22 @@ export default function BattlePage({ currentPage, onNavigate }: BattlePageProps)
     );
   }
 
+  const privateRoom = privateRooms.room;
+  if (stage === 'lobby' && privateRoom && privateRoom.state !== 'completed') {
+    const navigate = async (page: Page) => {
+      if (page === currentPage || privateRooms.busy) return;
+      if (!canLeavePrivateRoom(privateRoom) || await privateRooms.leave(privateRoom)) onNavigate(page);
+    };
+    return (
+      <Layout currentPage={currentPage} onNavigate={page => void navigate(page)}
+        title={translate(language, 'privateRoom.title')} subtitle={translate(language, 'battlePage.battle')}>
+        <div className="mx-auto max-w-lg">
+          <PrivateRoomPanel key={privateRoom.room_id} room={privateRoom} controller={privateRooms} />
+        </div>
+      </Layout>
+    );
+  }
+
   // ================= LOBBY =================
   if (stage === 'lobby') {
     const rankedMessage = rankedStatus?.status === 'cooldown'
@@ -910,7 +813,7 @@ export default function BattlePage({ currentPage, onNavigate }: BattlePageProps)
       : rankedStatus?.status === 'busy' ? translate(language, 'matchmaking.busy')
       : ranked.notice ? translate(language, `matchmaking.${ranked.notice}`) : null;
     return (
-      <Layout currentPage={currentPage} onNavigate={page => { if (!ranked.busy) onNavigate(page); }} title={translate(language, 'battlePage.battle')} subtitle={translate(language, 'battlePage.studyMenu')}>
+      <Layout currentPage={currentPage} onNavigate={page => { if (!ranked.busy && !privateRooms.busy) onNavigate(page); }} title={translate(language, 'battlePage.battle')} subtitle={translate(language, 'battlePage.studyMenu')}>
         <div className="mx-auto max-w-3xl space-y-4">
           {/* MABI logo */}
           <div className="flex justify-center">
@@ -926,7 +829,7 @@ export default function BattlePage({ currentPage, onNavigate }: BattlePageProps)
           <button
             type="button"
             onClick={() => void ranked.begin()}
-            disabled={loading || ranked.busy || !isSupabaseEnabled || !profile ||
+            disabled={loading || ranked.busy || privateRooms.busy || !isSupabaseEnabled || !profile ||
               rankedStatus?.status === 'unavailable' || rankedStatus?.status === 'cooldown' || rankedStatus?.status === 'busy'}
             className={`${primaryBtn} ${noTapHighlight} w-full rounded-3xl py-4 text-lg`}
           >
@@ -936,45 +839,8 @@ export default function BattlePage({ currentPage, onNavigate }: BattlePageProps)
           {rankedMessage && <p role="status" className={`text-center text-sm ${mute}`}>{rankedMessage}</p>}
           {ranked.error && <p role="alert" className="text-center text-sm font-medium text-rose-700 dark:text-rose-300">{translate(language, 'matchmaking.connectionError')}</p>}
 
-          {/* Mode tiles */}
-          <div className="grid grid-cols-2 gap-3">
-            <button
-              type="button"
-              aria-pressed={setupOpen === 'create'}
-              onClick={() => openSetup('create')}
-              disabled={ranked.busy}
-              className={`${noTapHighlight} relative flex h-44 flex-col items-center justify-between overflow-hidden rounded-3xl bg-gradient-to-b from-amber-300 to-orange-400 p-4 text-amber-950 shadow-[0_6px_0_0_rgba(194,120,3,0.55)] transition active:translate-y-0.5 active:shadow-[0_3px_0_0_rgba(194,120,3,0.55)] focus:outline-none focus-visible:ring-4 focus-visible:ring-white ${setupOpen === 'create' ? 'ring-4 ring-white/90 dark:ring-white/70' : ''}`}
-            >
-              <Swords aria-hidden className="pointer-events-none absolute -right-3 -top-3 h-24 w-24 rotate-12 text-white/25" />
-              <span className="relative flex h-16 w-16 items-center justify-center rounded-2xl bg-white/80 shadow">
-                <Swords className="h-9 w-9 text-orange-500" />
-              </span>
-              <span className="relative text-2xl font-black uppercase leading-none tracking-tight">{localText.oneVsOne}</span>
-              <span className="relative inline-flex items-center gap-1.5 rounded-full bg-white/85 px-3 py-1 text-[11px] font-bold text-orange-700">
-                <ArrowRight className="h-3.5 w-3.5" />
-                {lobbyText.duelSub}
-              </span>
-            </button>
-
-            <button
-              type="button"
-              aria-pressed={setupOpen === 'join'}
-              onClick={() => openSetup('join')}
-              disabled={ranked.busy}
-              className={`${noTapHighlight} relative flex h-44 flex-col items-center justify-between overflow-hidden rounded-3xl bg-gradient-to-b from-emerald-400 to-emerald-600 p-4 text-white shadow-[0_6px_0_0_rgba(4,120,87,0.55)] transition active:translate-y-0.5 active:shadow-[0_3px_0_0_rgba(4,120,87,0.55)] focus:outline-none focus-visible:ring-4 focus-visible:ring-white ${setupOpen === 'join' ? 'ring-4 ring-white/90 dark:ring-white/70' : ''}`}
-            >
-              <Users aria-hidden className="pointer-events-none absolute -right-3 -top-3 h-24 w-24 rotate-12 text-white/20" />
-              <span className="relative flex h-16 w-16 items-center justify-center rounded-2xl bg-white/85 shadow">
-                <Users className="h-9 w-9 text-emerald-600" />
-              </span>
-              <span className="relative text-2xl font-black uppercase leading-none tracking-tight">{localText.joinBtn}</span>
-              <span className="relative inline-flex items-center gap-1.5 rounded-full bg-white/85 px-3 py-1 text-[11px] font-bold text-emerald-700">
-                <Tag className="h-3.5 w-3.5" />
-                {lobbyText.joinSub}
-              </span>
-            </button>
-          </div>
-
+          <PrivateRoomEntry controller={privateRooms} disabled={loading || ranked.busy || !isSupabaseEnabled || !profile} />
+          {privateRoom?.state === 'completed' && <PrivateRoomPanel key={privateRoom.room_id} room={privateRoom} controller={privateRooms} />}
           <div className={`${panel} flex flex-wrap items-end gap-3 p-4`}>
             <label className={`min-w-0 flex-1 text-sm font-semibold ${strong}`}>
               {translate(language, 'practiceListPage.difficulty')}
@@ -992,7 +858,7 @@ export default function BattlePage({ currentPage, onNavigate }: BattlePageProps)
             <button
               type="button"
               onClick={() => void startSystemBattle(DEFAULT_BATTLE_QUESTIONS, DEFAULT_TIME_PER_QUESTION, trainingDifficulty)}
-              disabled={loading || ranked.busy || !profile}
+              disabled={loading || ranked.busy || privateRooms.busy || !profile}
               className={`${primaryBtn} ${noTapHighlight} px-4 py-2.5`}
             >
               <Play aria-hidden className="h-4 w-4" />
@@ -1006,112 +872,7 @@ export default function BattlePage({ currentPage, onNavigate }: BattlePageProps)
             </div>
           )}
 
-          {!setupOpen && errorBox}
-
-          {/* Setup modal: rendered via portal so the overlay covers the whole screen
-              (including the bottom nav) and is not clipped by Layout containers.
-              Bottom sheet on mobile, centered dialog on sm+. */}
-          {setupOpen && createPortal(
-            <div
-              className={`fixed inset-0 z-[100] flex items-end justify-center bg-slate-950/50 sm:items-center sm:p-4 ${noTapHighlight}`}
-              onMouseDown={event => { if (event.target === event.currentTarget) setSetupOpen(null); }}
-              role="presentation"
-            >
-              <section
-                role="dialog"
-                aria-modal="true"
-                aria-labelledby="battle-setup-title"
-                className={`relative max-h-[90dvh] w-full max-w-lg overflow-y-auto overscroll-contain rounded-t-3xl p-5 pb-[max(1.25rem,env(safe-area-inset-bottom))] shadow-2xl ring-1 sm:rounded-3xl sm:p-6 ${setupOpen === 'create'
-                  ? 'bg-gradient-to-br from-yellow-100 via-amber-100 to-orange-200 text-amber-950 ring-amber-200 dark:from-amber-950 dark:via-amber-900 dark:to-orange-950 dark:text-amber-50 dark:ring-amber-700'
-                  : 'bg-gradient-to-br from-emerald-50 via-emerald-100 to-teal-100 text-emerald-950 ring-emerald-200 dark:from-emerald-950 dark:via-emerald-900 dark:to-teal-950 dark:text-emerald-50 dark:ring-emerald-700'}`}
-              >
-                <button
-                  type="button"
-                  aria-label={localText.close}
-                  onClick={() => setSetupOpen(null)}
-                  className="absolute right-4 top-4 flex h-9 w-9 items-center justify-center rounded-full bg-black/5 text-current transition hover:bg-black/10 focus:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500 dark:bg-white/10 dark:hover:bg-white/15"
-                >
-                  <X className="h-5 w-5" />
-                </button>
-
-                {setupOpen === 'create' ? (
-                  <>
-                    <h3 id="battle-setup-title" className="flex items-center gap-2 pr-10 text-lg font-black uppercase tracking-tight">
-                      <Swords className="h-6 w-6 text-orange-500 dark:text-amber-300" />
-                      {localText.oneVsOne}
-                    </h3>
-                    <p className="mt-1.5 text-sm text-amber-900/75 dark:text-amber-100/80">{translate(language, 'ui.roomIntro')}</p>
-                    <div className="mt-4 divide-y divide-amber-200 rounded-2xl bg-white/80 ring-1 ring-white dark:divide-amber-900/10 dark:bg-black/15 dark:ring-white/15">
-                      {settingRows.map(({ icon: Icon, label, value, set, min, max }) => (
-                        <label key={label} className="flex items-center gap-3 px-4 py-2.5 text-sm">
-                          <Icon className="h-4 w-4 shrink-0 text-orange-600 dark:text-amber-300" />
-                          <span className="flex-1 text-amber-950/80 dark:text-amber-50">{label}</span>
-                          <input
-                            type="number"
-                            inputMode="numeric"
-                            aria-label={label}
-                            min={min}
-                            max={max}
-                            step={1}
-                            value={Number.isNaN(value) ? '' : value}
-                            disabled={loading}
-                            onChange={event => set(event.target.valueAsNumber)}
-                            className="w-20 appearance-none rounded-lg border-0 bg-white py-1 text-right text-base font-extrabold text-amber-950 focus:outline-none focus:ring-2 focus:ring-orange-400 dark:bg-amber-950/30 dark:text-white dark:focus:ring-amber-300"
-                          />
-                        </label>
-                      ))}
-                    </div>
-                    <p className="mt-2 text-right text-xs font-semibold text-amber-800/70 dark:text-amber-100/70">
-                      {translate(language, 'ui.balance', { count: balance.toLocaleString(locale) })}
-                    </p>
-                    {hasInsufficientWagerBalance && (
-                      <p className="mt-2 text-xs font-semibold text-rose-600 dark:text-rose-200">{translate(language, 'ui.insufficientPoints')}</p>
-                    )}
-                    <button type="button"
-                      onClick={() => void createRoom()}
-                      disabled={!canCreateRoom}
-                      className="mt-4 flex w-full items-center justify-center gap-2 rounded-full bg-gradient-to-r from-amber-400 to-orange-400 py-3 text-sm font-extrabold uppercase text-amber-950 shadow-md transition hover:from-amber-300 hover:to-orange-300 focus:outline-none focus-visible:ring-2 focus-visible:ring-orange-500 focus-visible:ring-offset-2 focus-visible:ring-offset-amber-100 disabled:opacity-50 dark:from-amber-300 dark:to-orange-300 dark:focus-visible:ring-offset-amber-950"
-                    >
-                      <Zap className="h-4 w-4" />
-                      {translate(language, 'ui.createRoom')}
-                      <span className="rounded-full bg-white/50 px-2 py-0.5 text-[11px] normal-case">({formatCoinAmount(language, wagerPoints)})</span>
-                      <ArrowRight className="h-4 w-4" />
-                    </button>
-                  </>
-                ) : (
-                  <>
-                    <h3 id="battle-setup-title" className="flex items-center gap-2 pr-10 text-lg font-black uppercase tracking-tight">
-                      <Users className="h-6 w-6 text-emerald-600 dark:text-emerald-300" />
-                      {localText.joinTitle}
-                    </h3>
-                    <p className="mt-1.5 text-sm text-emerald-900/75 dark:text-emerald-100/80">{localText.joinHelp}</p>
-                    <label className="mt-4 flex items-center gap-3 rounded-2xl bg-white/80 px-4 py-3 ring-1 ring-emerald-200 focus-within:ring-2 focus-within:ring-emerald-400 dark:bg-black/15 dark:ring-emerald-800">
-                      <Tag className="h-5 w-5 shrink-0 text-emerald-600 dark:text-emerald-300" />
-                      <input
-                        type="text"
-                        value={joinCode}
-                        onChange={event => setJoinCode(event.target.value)}
-                        onKeyDown={event => { if (event.key === 'Enter') joinByCode(); }}
-                        placeholder={localText.codePlaceholder}
-                        aria-label={localText.joinTitle}
-                        className="w-full appearance-none border-0 !bg-transparent p-0 text-base font-semibold text-emerald-950 shadow-none outline-none ring-0 placeholder:text-emerald-700/50 focus:!bg-transparent focus:shadow-none focus:outline-none focus:ring-0 [-webkit-tap-highlight-color:transparent] [&:-webkit-autofill]:[transition:background-color_9999s_ease-in-out_0s] [&:-webkit-autofill]:[-webkit-text-fill-color:inherit] dark:text-emerald-50 dark:placeholder:text-emerald-200/50"
-                      />
-                    </label>
-                    <button type="button"
-                      onClick={joinByCode}
-                      disabled={loading || !joinCode.trim()}
-                      className="mt-4 flex w-full items-center justify-center gap-2 rounded-full bg-gradient-to-r from-emerald-400 to-emerald-500 py-3 text-sm font-extrabold uppercase text-emerald-950 shadow-md transition hover:from-emerald-300 hover:to-emerald-400 dark:from-emerald-300 dark:to-emerald-400 focus:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500 focus-visible:ring-offset-2 focus-visible:ring-offset-emerald-50 disabled:opacity-50 dark:focus-visible:ring-offset-emerald-950"
-                    >
-                      {localText.joinBtn}
-                      <ArrowRight className="h-4 w-4" />
-                    </button>
-                  </>
-                )}
-                {errorBox && <div className="mt-4">{errorBox}</div>}
-              </section>
-            </div>,
-            document.body,
-          )}
+          {errorBox}
 
           <div className={`${inner} flex items-center gap-3 px-4 py-3`}>
             <span className="relative flex h-3 w-3 shrink-0">
@@ -1125,77 +886,22 @@ export default function BattlePage({ currentPage, onNavigate }: BattlePageProps)
             </p>
           </div>
 
-          {/* Available rooms remain visible so players can resume an existing battle. */}
-          <section className={`${panel} p-5`}>
-            <div className="mb-4 flex items-center justify-between gap-3">
-              <h3 className={`flex items-center gap-2.5 text-base font-black uppercase ${strong}`}>
-                <span className="h-2 w-2 rounded-full bg-emerald-400" />
-                <Users className="h-5 w-5 text-indigo-500 dark:text-indigo-300" />
-                {translate(language, 'ui.availableRooms')}
-              </h3>
-              <button
-                type="button"
-                aria-label={translate(language, 'ui.checkRooms')}
-                onClick={() => void loadRooms()}
-                className="rounded-xl p-2 text-slate-400 transition hover:bg-slate-100 hover:text-slate-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 dark:hover:bg-white/10 dark:hover:text-white"
-              >
-                <RefreshCw className="h-5 w-5" />
-              </button>
-            </div>
-
-            <ul className="space-y-3">
-              {rooms.map(room => {
-                const mine = room.creator_id === profile?.id || room.opponent_id === profile?.id;
-                return (
-                  <li key={room.id} className={`${inner} flex items-center gap-4 p-4`}>
-                    <span className="flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl bg-gradient-to-br from-violet-500 to-blue-500">
-                      <Swords className="h-6 w-6 text-white" />
-                    </span>
-                    <div className="min-w-0 flex-1">
-                      <p className={`truncate text-sm font-extrabold ${strong}`}>
-                        {translate(language, 'ui.room', { id: room.id.slice(0, 8).toUpperCase() })}
-                      </p>
-                      <p className={`mt-1 truncate text-xs ${mute}`}>
-                        {profileNames[room.creator_id] ?? translate(language, 'ui.waitingPlayer')}
-                      </p>
-                      <p className="mt-1 text-xs font-bold text-amber-600 dark:text-amber-300">
-                        {translate(language, 'ui.pointAmount', { count: room.wager_points.toLocaleString(locale) })}
-                      </p>
-                    </div>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        if (!mine) {
-                          void joinRoom(room.id);
-                          return;
-                        }
-                        setActiveRoom(room);
-                        if (room.status === 'completed') setStage('result');
-                        else if (room.status === 'active' && room.abandoning_user_id === profile?.id) setStage('left');
-                        else setStage('waiting');
-                      }}
-                      disabled={loading}
-                      className="inline-flex shrink-0 items-center gap-2 rounded-full bg-gradient-to-r from-violet-600 to-indigo-500 px-4 py-2.5 text-sm font-extrabold uppercase text-white transition hover:from-violet-500 hover:to-indigo-400 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-violet-400 focus-visible:ring-offset-2 disabled:opacity-40 dark:focus-visible:ring-offset-[#0f1530]"
-                    >
-                      <Swords className="h-4 w-4" />
-                      {mine ? translate(language, 'ui.resume') : translate(language, 'ui.join')}
-                    </button>
-                  </li>
-                );
-              })}
-
-              {rooms.length === 0 && (
-                <li className="rounded-2xl border border-dashed border-indigo-200 px-4 py-7 text-center dark:border-indigo-300/20">
-                  <p className={`text-sm font-bold ${strong}`}>{translate(language, 'ui.noRooms')}</p>
-                  <button type="button" onClick={() => openSetup('create')} className={`${primaryBtn} mt-4`}>
-                    <Zap className="h-4 w-4" />
-                    {translate(language, 'ui.gotoCreateRoom')}
+          {rooms.length > 0 && (
+            <section className={`${panel} space-y-3 p-5`}>
+              <h3 className={`font-bold ${strong}`}>{translate(language, 'privateRoom.legacyResume')}</h3>
+              {rooms.map(room => (
+                <div key={room.id} className={`${inner} flex items-center justify-between gap-3 p-3`}>
+                  <p className={`text-sm ${strong}`}>{translate(language, 'ui.room', { id: room.id.slice(0, 8).toUpperCase() })}</p>
+                  <button type="button" className={secondaryBtn} disabled={loading || ranked.busy || privateRooms.busy} onClick={() => {
+                    setActiveRoom(room);
+                    setStage(room.abandoning_user_id === profile?.id ? 'left' : 'waiting');
+                  }}>
+                    {translate(language, 'ui.resume')}
                   </button>
-                </li>
-              )}
-            </ul>
-          </section>
-
+                </div>
+              ))}
+            </section>
+          )}
           {/* Ranking */}
           <section className={`${panel} overflow-hidden`}>
             <div className="flex items-center justify-between gap-3 p-5">
@@ -1403,16 +1109,7 @@ export default function BattlePage({ currentPage, onNavigate }: BattlePageProps)
       void loadBalance();
     };
     const replay = () => {
-      if (!activeRoom) return;
-      if (localBattle?.mode === 'training') {
-        void startSystemBattle(activeRoom.question_ids.length, roomTimeLimit, localBattle.difficulty);
-        return;
-      }
-      void createRoom({
-        count: activeRoom.question_ids.length,
-        seconds: activeRoom.time_per_question_seconds ?? DEFAULT_TIME_PER_QUESTION,
-        wager: activeRoom.wager_points,
-      });
+      if (activeRoom && localBattle) void startSystemBattle(activeRoom.question_ids.length, roomTimeLimit, localBattle.difficulty);
     };
     const seconds = translate(language, 'ui.seconds', { count: roomTimeLimit });
 
@@ -1450,10 +1147,10 @@ export default function BattlePage({ currentPage, onNavigate }: BattlePageProps)
                 <ArrowLeft className="h-4 w-4" />
                 {translate(language, 'ui.backLobby')}
               </button>
-              <button type="button" onClick={replay} disabled={loading || wagerPoints > balance} className={`${primaryBtn} ${noTapHighlight} px-4 py-3.5`}>
+              {systemBattle && <button type="button" onClick={replay} disabled={loading} className={`${primaryBtn} ${noTapHighlight} px-4 py-3.5`}>
                 <RotateCcw className="h-4 w-4" />
                 {localText.playNext}
-              </button>
+              </button>}
             </div>
             {error && <p role="alert" className="relative mt-3 text-sm font-medium text-rose-500">{translateMessage(language, error)}</p>}
           </div>
@@ -1504,10 +1201,10 @@ export default function BattlePage({ currentPage, onNavigate }: BattlePageProps)
               <ArrowLeft className="h-4 w-4" />
               {translate(language, 'ui.backLobby')}
             </button>
-            <button type="button" onClick={replay} disabled={loading || wagerPoints > balance} className={`${primaryBtn} ${noTapHighlight} py-3.5`}>
+            {systemBattle && <button type="button" onClick={replay} disabled={loading} className={`${primaryBtn} ${noTapHighlight} py-3.5`}>
               <RotateCcw className="h-4 w-4" />
               {localText.replay}
-            </button>
+            </button>}
           </div>
           {error && <p role="alert" className="text-sm font-medium text-rose-500">{translateMessage(language, error)}</p>}
         </div>
