@@ -200,12 +200,11 @@ DECLARE
   wrong_choice uuid;
   snapshot jsonb;
 BEGIN
-  PERFORM pg_temp.age_match(finished,1);
+  PERFORM pg_temp.age_match(finished,129);
+  PERFORM pg_temp.set_presence(finished,13,0,0);
   PERFORM pg_temp.sign_in(13);
   PERFORM public.get_online_battle_round(finished);
-  UPDATE battle_v3.round_matches SET current_round = 5 WHERE match_id = finished;
-  UPDATE battle_v3.rounds SET starts_at = clock_timestamp() - interval '1 second', deadline_at = clock_timestamp() + interval '29 seconds'
-  WHERE match_id = finished AND round_number = 5 RETURNING question_token INTO current_question;
+  SELECT question_token INTO current_question FROM battle_v3.rounds WHERE match_id = finished AND round_number = 5;
   SELECT choice_token INTO right_choice FROM battle_v3.round_choices WHERE match_id = finished AND round_number = 5 AND is_correct;
   SELECT choice_token INTO wrong_choice FROM battle_v3.round_choices WHERE match_id = finished AND round_number = 5 AND NOT is_correct;
   PERFORM public.submit_online_battle_round_answer(finished,current_question,right_choice);

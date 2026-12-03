@@ -458,10 +458,7 @@ export default function BattlePage({ currentPage, onNavigate }: BattlePageProps)
     const channel = supabase
       .channel(`battle-room-${activeRoomId}`)
       .on('postgres_changes', {
-        event: '*', schema: 'public', table: 'battle_rooms', filter: `id=eq.${activeRoomId}`,
-      }, refresh)
-      .on('postgres_changes', {
-        event: '*', schema: 'public', table: 'battle_answers', filter: `room_id=eq.${activeRoomId}`,
+        event: 'UPDATE', schema: 'public', table: 'battle_round_signals', filter: `match_id=eq.${activeRoomId}`,
       }, refresh)
       .subscribe();
     return () => {
