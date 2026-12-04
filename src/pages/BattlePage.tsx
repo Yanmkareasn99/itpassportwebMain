@@ -1,6 +1,18 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
+<<<<<<< Updated upstream
 import { ArrowLeft, ArrowRight, CheckCircle, Coins, Flame, Lightbulb, ListChecks, Play, RefreshCw, RotateCcw, Swords, Tag, Timer, Trophy, User, Users, X, XCircle, Zap } from 'lucide-react';
+=======
+import {   Lightbulb,ArrowLeft, ArrowRight, CheckCircle, ChevronDown, ChevronUp, Coins, Flame, Gamepad2, History, ListChecks, RefreshCw, RotateCcw, Swords, Timer, Trophy, User, XCircle } from 'lucide-react';
+import BattlePlayerRank from '../components/BattlePlayerRank';
+import BattleRecords from '../components/BattleRecords';
+import { BattleRoundQuestion, BattleScoreboard } from '../components/BattleRound';
+import BattleSoundButton from '../components/BattleSoundButton';
+import PrivateRoomEntry from '../components/PrivateRoomEntry';
+import PrivateRoomPanel, { PrivateRematchControls } from '../components/PrivateRoomPanel';
+import { RankedOfferDetails } from '../components/RankedOfferPanel';
+import RankedSearchPanel from '../components/RankedSearchPanel';
+>>>>>>> Stashed changes
 import Layout from '../components/Layout';
 import { supabase, isSupabaseEnabled } from '../lib/supabase';
 import { useAuth } from '../contexts/AuthContext';
@@ -162,10 +174,15 @@ export default function BattlePage({ currentPage, onNavigate }: BattlePageProps)
   const [selectedChoiceId, setSelectedChoiceId] = useState<string | null>(null);
   const [answered, setAnswered] = useState(false);
   const [timeLeft, setTimeLeft] = useState(DEFAULT_TIME_PER_QUESTION);
+<<<<<<< Updated upstream
   const [questionCount, setQuestionCount] = useState(DEFAULT_BATTLE_QUESTIONS);
   const [secondsPerQuestion, setSecondsPerQuestion] = useState(DEFAULT_TIME_PER_QUESTION);
   const [wagerPoints, setWagerPoints] = useState(DEFAULT_WAGER_POINTS);
   const [balance, setBalance] = useState(0);
+=======
+  const [balance, setBalance] = useState<number | null>(null);
+  const [isPlayerInfoExpanded, setIsPlayerInfoExpanded] = useState(false);
+>>>>>>> Stashed changes
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
   const [waitingForOpponent, setWaitingForOpponent] = useState(false);
@@ -993,6 +1010,7 @@ export default function BattlePage({ currentPage, onNavigate }: BattlePageProps)
 
   // ================= LOBBY =================
   if (stage === 'lobby') {
+<<<<<<< Updated upstream
     return (
       <Layout currentPage={currentPage} onNavigate={onNavigate} title={translate(language, 'battlePage.battle')} subtitle={translate(language, 'battlePage.studyMenu')}>
         <div className="mx-auto max-w-3xl space-y-4">
@@ -1057,6 +1075,276 @@ export default function BattlePage({ currentPage, onNavigate }: BattlePageProps)
 
           {quickMatchWager > balance && !setupOpen && (
             <p className="text-center text-xs font-semibold text-rose-600 dark:text-rose-300">{translate(language, 'ui.insufficientPoints')}</p>
+=======
+    const rankedMessage = rankedStatus?.status === 'cooldown'
+      ? translate(language, 'matchmaking.cooldown', { count: rankedStatus.seconds_left })
+      : rankedStatus?.status === 'unavailable' ? translate(language, 'matchmaking.unavailable')
+      : rankedStatus?.status === 'busy' ? translate(language, 'matchmaking.busy')
+      : ranked.notice ? translate(language, `matchmaking.${ranked.notice}`) : null;
+    const onlineAvailable = isSupabaseEnabled && Boolean(profile);
+    const actionsBusy = loading || ranked.busy || privateRooms.busy;
+
+    return (
+      <Layout currentPage={currentPage} onNavigate={page => { if (!ranked.busy && !privateRooms.busy) onNavigate(page); }}
+        title={translate(language, 'battlePage.battle')}>
+        <div className="mx-auto max-w-6xl space-y-6">
+
+          {/* 1. PLAYER PROFILE */}
+          {profile && (
+            <section aria-label="Player information"
+              className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm dark:border-slate-700 dark:bg-slate-900/50">
+              <button
+                type="button"
+                aria-expanded={isPlayerInfoExpanded}
+                aria-controls="battle-player-details"
+                onClick={() => setIsPlayerInfoExpanded(value => !value)}
+                className="flex w-full min-w-0 items-center gap-3 px-4 py-3.5 text-left transition hover:bg-slate-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-indigo-500 dark:hover:bg-white/5 sm:px-5">
+                <span className="flex h-12 w-12 shrink-0 items-center justify-center overflow-hidden rounded-full bg-indigo-100 ring-2 ring-indigo-200 dark:bg-indigo-400/15 dark:ring-indigo-300/20">
+                  {profile.avatar_url ? (
+                    <img src={profile.avatar_url} alt="" className="h-full w-full object-cover" />
+                  ) : (
+                    <User aria-hidden="true" className="h-5 w-5 text-indigo-700 dark:text-indigo-200" />
+                  )}
+                </span>
+                <span className="min-w-0 flex-1">
+                  <span className="block truncate text-sm font-bold text-slate-900 dark:text-white">{profile.name}</span>
+                  <span className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-slate-500 dark:text-slate-400">
+                    <span className="inline-flex items-center gap-1.5 font-semibold text-amber-600 dark:text-amber-300">
+                      <Coins aria-hidden="true" className="h-3.5 w-3.5" />
+                      {balance === null ? '—' : balance.toLocaleString(locale)} pts
+                    </span>
+                    <span className="inline-flex items-center gap-1.5">
+                      <span aria-hidden="true" className={`h-2 w-2 rounded-full ${onlineAvailable ? 'bg-emerald-500' : 'bg-slate-400'}`} />
+                      {onlineAvailable ? translate(language, 'ui.usersOnline', { count: onlineUserCount ?? 0 }) : translate(language, 'ui.onlineRequired')}
+                    </span>
+                  </span>
+                </span>
+                <span className="hidden shrink-0 text-xs font-semibold text-indigo-600 dark:text-indigo-300 sm:inline">
+                  {isPlayerInfoExpanded
+                    ? (language === 'ja' ? '閉じる' : language === 'en' ? 'Hide details' : 'Thu gọn')
+                    : (language === 'ja' ? '詳細' : language === 'en' ? 'View details' : 'Xem chi tiết')}
+                </span>
+                <span className="shrink-0 text-slate-500 dark:text-slate-400">
+                  {isPlayerInfoExpanded ? <ChevronUp aria-hidden="true" className="h-5 w-5" /> : <ChevronDown aria-hidden="true" className="h-5 w-5" />}
+                </span>
+              </button>
+              <div id="battle-player-details" hidden={!isPlayerInfoExpanded}
+                className="border-t border-slate-200 px-3 py-3 dark:border-slate-700 sm:px-5">
+                <BattlePlayerRank key={profile.id} playerName={profile.name} avatarUrl={profile.avatar_url}
+                  balance={balance} online={onlineAvailable} />
+              </div>
+            </section>
+          )}
+
+          {/* PAGE INTRO */}
+          <div className="flex flex-wrap items-center justify-between gap-3">
+           <div className="flex w-full items-center justify-center">
+              <img
+                src="/manabi-battle.logo.png"
+                alt="Manabi Battle"
+                draggable={false}
+                className="block h-auto w-[60%] select-none object-contain"
+              />
+            </div>
+            <div className="flex items-center gap-3">
+              <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-slate-500 dark:text-slate-400">
+                <span className={`h-2 w-2 rounded-full ${onlineAvailable ? 'bg-emerald-500' : 'bg-slate-400'}`} />
+                {onlineAvailable && (onlineUserCount === null
+                  ? translate(language, 'ui.checkingOnlineUsers')
+                  : translate(language, 'ui.usersOnline', { count: onlineUserCount }))}
+                {!onlineAvailable && translate(language, 'ui.onlineRequired')}
+              </span>
+              {soundControl}
+            </div>
+          </div>
+
+          {/* 2. GAME MODES */}
+          <section aria-labelledby="battle-modes-title" className="space-y-3">
+            <div className="flex items-end justify-between gap-3">
+              <div>
+                <h3 id="battle-modes-title" className="text-base font-extrabold text-slate-900 dark:text-white">
+                  {language === 'ja' ? 'ゲームモード' : language === 'en' ? 'Game modes' : 'Chế độ chơi'}
+                </h3>
+                <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
+                  {language === 'ja' ? '対戦方法を選んでバトルを始めましょう'
+                    : language === 'en' ? 'Select a mode to start your battle'
+                    : 'Chọn cách chơi và bắt đầu trận đấu'}
+                </p>
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 items-stretch gap-3 lg:grid-cols-3">
+              {/* Random matchmaking */}
+              <section aria-labelledby="ranked-match-title"
+                className="flex min-w-0 flex-col rounded-2xl border border-indigo-200 bg-gradient-to-br from-indigo-50 via-white to-white p-4 shadow-sm dark:border-indigo-400/25 dark:from-indigo-500/10 dark:via-slate-900 dark:to-slate-900 sm:p-5">
+                <div className="flex items-start justify-between gap-3">
+                  <span className="flex h-10 w-10 items-center justify-center rounded-xl bg-indigo-600 text-white shadow-sm">
+                    <Swords aria-hidden="true" className="h-5 w-5" />
+                  </span>
+                  <span className="rounded-full bg-emerald-50 px-2.5 py-1 text-[10px] font-bold uppercase tracking-wide text-emerald-700 dark:bg-emerald-400/10 dark:text-emerald-300">
+                    {language === 'ja' ? 'オンライン' : language === 'en' ? 'Online' : 'Trực tuyến'}
+                  </span>
+                </div>
+                <div className="mt-4 flex-1">
+                  <h4 id="ranked-match-title" className="text-base font-extrabold text-slate-900 dark:text-white">
+                    {translate(language, 'battleUi.rankedMatch')}
+                  </h4>
+                  <p className="mt-1.5 min-h-[3rem] text-sm leading-6 text-slate-600 dark:text-slate-300">
+                    {translate(language, 'battleUi.rankedDescription')}
+                  </p>
+                </div>
+                <button type="button" onClick={() => void ranked.begin()}
+                  disabled={actionsBusy || !onlineAvailable || rankedStatus?.status === 'unavailable' ||
+                    rankedStatus?.status === 'cooldown' || rankedStatus?.status === 'busy'}
+                  className="mt-4 flex min-h-12 w-full items-center justify-center gap-2 rounded-xl bg-indigo-600 px-4 py-3 text-sm font-bold text-white transition hover:bg-indigo-500 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-indigo-500 disabled:cursor-not-allowed disabled:opacity-50">
+                  <Swords aria-hidden="true" className="h-4 w-4 shrink-0" />
+                  {translate(language, ranked.busy ? 'battlePage.findingMatch' : 'battlePage.findMatch')}
+                  <ArrowRight aria-hidden="true" className="h-4 w-4 shrink-0" />
+                </button>
+                {rankedMessage && <p role="status" className="mt-3 text-xs leading-5 text-slate-500 dark:text-slate-400">{rankedMessage}</p>}
+                {ranked.error && <p role="alert" className="mt-2 text-xs text-rose-600 dark:text-rose-300">{translate(language, 'matchmaking.connectionError')}</p>}
+              </section>
+
+              {/* Private room / friends */}
+              <section aria-label={language === 'ja' ? '友達とプレイ' : language === 'en' ? 'Play with friends' : 'Chơi cùng bạn bè'}
+                className="flex min-w-0 flex-col rounded-2xl border border-slate-200 bg-white p-4 shadow-sm dark:border-slate-700 dark:bg-slate-900/50 sm:p-5">
+                <div className="mb-4 flex items-start justify-between gap-3">
+                  <span className="flex h-10 w-10 items-center justify-center rounded-xl bg-sky-100 text-sky-700 dark:bg-sky-400/10 dark:text-sky-300">
+                    <User aria-hidden="true" className="h-5 w-5" />
+                  </span>
+                  <span className="rounded-full bg-slate-100 px-2.5 py-1 text-[10px] font-bold uppercase tracking-wide text-slate-600 dark:bg-white/10 dark:text-slate-300">
+                    {language === 'ja' ? 'プライベート' : language === 'en' ? 'Private' : 'Riêng tư'}
+                  </span>
+                </div>
+                <div className="mb-3">
+                  <h4 className="text-base font-extrabold text-slate-900 dark:text-white">
+                    {language === 'ja' ? '友達とプレイ' : language === 'en' ? 'Play with friends' : 'Chơi cùng bạn bè'}
+                  </h4>
+                  <p className="mt-1.5 text-sm leading-6 text-slate-600 dark:text-slate-300">
+                    {language === 'ja' ? 'ルームを作成するか、友達のルームに参加できます。'
+                      : language === 'en' ? 'Create a room or join a friend using a room code.'
+                      : 'Tạo phòng riêng hoặc tham gia phòng bằng mã phòng.'}
+                  </p>
+                </div>
+                <div className="mt-auto">
+                  <PrivateRoomEntry controller={privateRooms} disabled={actionsBusy || !onlineAvailable} />
+                </div>
+              </section>
+
+              {/* Training against computer */}
+              <section aria-labelledby="training-battle-title"
+                className="flex min-w-0 flex-col rounded-2xl border border-slate-200 bg-white p-4 shadow-sm dark:border-slate-700 dark:bg-slate-900/50 sm:p-5">
+                <div className="flex items-start justify-between gap-3">
+                  <span className="flex h-10 w-10 items-center justify-center rounded-xl bg-violet-100 text-violet-700 dark:bg-violet-400/10 dark:text-violet-300">
+                    <Gamepad2 aria-hidden="true" className="h-5 w-5" />
+                  </span>
+                  <span className="rounded-full bg-violet-50 px-2.5 py-1 text-[10px] font-bold uppercase tracking-wide text-violet-700 dark:bg-violet-400/10 dark:text-violet-300">
+                    Computer
+                  </span>
+                </div>
+                <div className="mt-4">
+                  <h4 id="training-battle-title" className="text-base font-extrabold text-slate-900 dark:text-white">
+                    {translate(language, 'battlePage.trainingBattle')}
+                  </h4>
+                  <p className="mt-1.5 text-sm leading-6 text-slate-600 dark:text-slate-300">
+                    {language === 'ja' ? 'コンピューターを相手に、自分のペースで練習できます。'
+                      : language === 'en' ? 'Practice against the computer at your own pace.'
+                      : 'Luyện tập với máy tính theo tốc độ của riêng bạn.'}
+                  </p>
+                </div>
+                <div className="mt-4 space-y-2">
+                  <label htmlFor="training-difficulty" className="block text-xs font-bold text-slate-700 dark:text-slate-200">
+                    {translate(language, 'battleUi.trainingDifficulty')}
+                  </label>
+                  <select id="training-difficulty" value={trainingDifficulty}
+                    onChange={event => setTrainingDifficulty(event.target.value as TrainingDifficulty)}
+                    disabled={actionsBusy}
+                    className="min-h-11 w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-sm font-medium text-slate-800 outline-none transition focus:border-violet-500 focus:ring-2 focus:ring-violet-500/20 disabled:opacity-50 dark:border-slate-600 dark:bg-slate-800 dark:text-slate-100">
+                    <option value="easy">{translate(language, 'practiceListPage.easy')}</option>
+                    <option value="normal">{translate(language, 'practiceListPage.medium')}</option>
+                    <option value="hard">{translate(language, 'practiceListPage.hard')}</option>
+                  </select>
+                </div>
+                <button type="button" onClick={() => void startTrainingBattle(trainingDifficulty)}
+                  disabled={actionsBusy || !profile}
+                  className="mt-4 flex min-h-12 w-full items-center justify-center gap-2 rounded-xl bg-violet-600 px-4 py-3 text-sm font-bold text-white transition hover:bg-violet-500 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-violet-500 disabled:cursor-not-allowed disabled:opacity-50">
+                  <Gamepad2 aria-hidden="true" className="h-4 w-4" />
+                  {language === 'ja' ? '練習を開始' : language === 'en' ? 'Start training' : 'Bắt đầu luyện tập'}
+                  <ArrowRight aria-hidden="true" className="h-4 w-4" />
+                </button>
+              </section>
+            </div>
+          </section>
+
+          {/* 3. RANKING & HISTORY */}
+          <section aria-labelledby="battle-records-title"
+            className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm dark:border-slate-700 dark:bg-slate-900/50">
+            <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 px-4 py-4 dark:border-slate-700 sm:px-5">
+              <div>
+                <h3 id="battle-records-title" className="text-base font-extrabold text-slate-900 dark:text-white">
+                  {language === 'ja' ? 'ランキング・対戦履歴' : language === 'en' ? 'Ranking & history' : 'Xếp hạng & lịch sử'}
+                </h3>
+                <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
+                  {language === 'ja' ? '順位や過去のバトル結果を確認できます。'
+                    : language === 'en' ? 'Check your position and previous battle results.'
+                    : 'Theo dõi thứ hạng và kết quả các trận đấu trước đây.'}
+                </p>
+              </div>
+              <div className="flex w-full gap-2 sm:w-auto" role="group"
+                aria-label={language === 'ja' ? '表示する記録' : language === 'en' ? 'Choose records' : 'Chọn nội dung'}>
+                {([
+                  ['leaderboard', Trophy],
+                  ['history', History],
+                ] as const).map(([item, Icon]) => (
+                  <button key={item} type="button" disabled={!onlineAvailable}
+                    aria-pressed={records === item}
+                    onClick={() => setRecords(current => current === item ? null : item)}
+                    className={`inline-flex min-h-10 flex-1 items-center justify-center gap-2 rounded-xl border px-4 py-2 text-sm font-bold transition disabled:cursor-not-allowed disabled:opacity-40 sm:flex-none ${
+                      records === item
+                        ? 'border-indigo-600 bg-indigo-600 text-white shadow-sm'
+                        : 'border-slate-200 bg-white text-slate-600 hover:bg-slate-50 dark:border-slate-600 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700'
+                    }`}>
+                    <Icon aria-hidden="true" className="h-4 w-4" />
+                    {translate(language, `battleUi.${item}`)}
+                  </button>
+                ))}
+              </div>
+            </div>
+            {records ? (
+              <div id="battle-records" className="p-3 sm:p-5">
+                <BattleRecords key={records} mode={records} />
+              </div>
+            ) : (
+              <p className="px-4 py-5 text-center text-xs text-slate-500 dark:text-slate-400">
+                {language === 'ja' ? 'ランキングまたは対戦履歴を選択してください。'
+                  : language === 'en' ? 'Select Ranking or History to view your records.'
+                  : 'Chọn Xếp hạng hoặc Lịch sử để xem dữ liệu.'}
+              </p>
+            )}
+          </section>
+
+          {errorBox}
+
+          {privateRoom?.state === 'completed' && (
+            <PrivateRoomPanel key={privateRoom.room_id} room={privateRoom} controller={privateRooms} />
+          )}
+
+          {rooms.length > 0 && (
+            <section className={`${panel} space-y-3 p-5`}>
+              <h3 className={`font-bold ${strong}`}>{translate(language, 'privateRoom.legacyResume')}</h3>
+              {rooms.map(room => (
+                <div key={room.id} className={`${inner} flex items-center justify-between gap-3 p-3`}>
+                  <p className={`text-sm ${strong}`}>{translate(language, 'ui.room', { id: room.id.slice(0, 8).toUpperCase() })}</p>
+                  <button type="button" className={secondaryBtn} disabled={actionsBusy} onClick={() => {
+                    setActiveRoom(room);
+                    setStage(room.abandoning_user_id === profile?.id ? 'left' : 'waiting');
+                  }}>
+                    {translate(language, 'ui.resume')}
+                  </button>
+                </div>
+              ))}
+            </section>
+>>>>>>> Stashed changes
           )}
 
           {!isSupabaseEnabled && (
