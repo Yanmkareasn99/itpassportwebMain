@@ -1,6 +1,13 @@
 import imageMetadataData from "../data/questionImageMetadata.json";
 import type { AnswerChoice, Question } from "../types";
 
+export type QuestionMediaData = Pick<Question, "question_text" | "question_number" | "image_url"> & {
+  media_prompt?: string | null;
+};
+export type ChoiceMediaData = Pick<AnswerChoice, "choice_text" | "image_url" | "sort_order"> & {
+  source_sort_order?: number;
+};
+
 interface ImageMetadata {
   question?: string;
   choices?: Record<string, string>;
@@ -58,7 +65,7 @@ function isDirectUrl(path: string) {
   return /^(https?:|data:|blob:)/i.test(path);
 }
 
-export async function getQuestionImageUrl(question: Question | undefined) {
+export async function getQuestionImageUrl(question: QuestionMediaData | undefined) {
   if (!question) return undefined;
 
   const storedImage = question.image_url?.trim();
@@ -69,13 +76,13 @@ export async function getQuestionImageUrl(question: Question | undefined) {
   if (storedImage?.startsWith("/")) return storedImage;
 
   const fallbackPath =
-    imageMetadata[questionKey(question.question_text.trim())]?.question;
+    imageMetadata[questionKey((question.media_prompt ?? question.question_text).trim())]?.question;
   return resolveBundledImage(fallbackPath);
 }
 
 export async function getAnswerChoiceImageUrl(
-  question: Question | undefined,
-  choice: AnswerChoice,
+  question: QuestionMediaData | undefined,
+  choice: ChoiceMediaData,
 ) {
   const storedImage = choice.image_url?.trim();
   if (storedImage && isDirectUrl(storedImage)) return storedImage;
@@ -86,8 +93,8 @@ export async function getAnswerChoiceImageUrl(
   if (!question) return undefined;
 
   const fallbackPath =
-    imageMetadata[questionKey(question.question_text.trim())]?.choices?.[
-      String(choice.sort_order)
+    imageMetadata[questionKey((question.media_prompt ?? question.question_text).trim())]?.choices?.[
+      String(choice.source_sort_order ?? choice.sort_order)
     ];
   return resolveBundledImage(fallbackPath);
 }

@@ -1,4 +1,4 @@
-import { languageLocales, translate } from '../i18n';
+import { formatCoinAmount, languageLocales, translate } from '../i18n';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Bell, ChevronDown, Coins, LogOut, UserRound } from 'lucide-react';
 import { useAuth } from '../contexts/AuthContext';
@@ -127,11 +127,16 @@ export default function Header({ title, subtitle, onNavigate }: HeaderProps) {
       case 'daily_login': return translate(language, 'ui.dailyLogin');
       case 'practice_answer': return translate(language, isCorrect ? 'ui.practiceCorrect' : 'ui.practiceWrong');
       case 'mock_answer': return translate(language, isCorrect ? 'ui.mockCorrect' : 'ui.mockWrong');
+      case 'daily_study_goal': return translate(language, 'studyRewards.goalTitle');
+      case 'study_streak_bonus': return translate(language, 'studyRewards.streakBonus');
       case 'battle_wager_lock': return translate(language, 'header.battleWager');
       case 'battle_draw_refund':
       case 'battle_cancel_refund':
       case 'battle_expired_refund': return translate(language, 'header.battleRefund');
       case 'battle_win_payout': return translate(language, 'header.battleWin');
+      case 'ranked_wager_lock': return translate(language, 'header.rankedWagerLock');
+      case 'ranked_wager_refund': return translate(language, 'header.rankedWagerRefund');
+      case 'ranked_wager_win': return translate(language, 'header.rankedWagerWin');
       default: return entry.reason.replace(/_/g, ' ');
     }
   }
@@ -368,7 +373,6 @@ export default function Header({ title, subtitle, onNavigate }: HeaderProps) {
             )}
           </div>
 
-          {/* Always-visible Points */}
           <div ref={pointsRef} className="relative flex shrink-0 items-center">
             <button
               type="button"
@@ -388,7 +392,7 @@ export default function Header({ title, subtitle, onNavigate }: HeaderProps) {
             >
               <Coins className="h-3.5 w-3.5 shrink-0 sm:h-4 sm:w-4" />
               <span className="whitespace-nowrap text-xs font-semibold sm:text-sm">
-                {pointBalance?.toLocaleString(languageLocales[language]) ?? 0} pts
+                {formatCoinAmount(language, pointBalance ?? 0)}
               </span>
             </button>
 
@@ -442,7 +446,7 @@ export default function Header({ title, subtitle, onNavigate }: HeaderProps) {
                               {formatPointHistoryDay(day.date)}
                             </span>
                             <span className={`text-sm font-bold ${day.total >= 0 ? 'text-emerald-600 dark:text-emerald-300' : 'text-red-600 dark:text-red-300'}`}>
-                              {day.total >= 0 ? '+' : ''}{day.total.toLocaleString(languageLocales[language])} pts
+                              {formatCoinAmount(language, day.total, true)}
                             </span>
                           </button>
 
@@ -460,10 +464,10 @@ export default function Header({ title, subtitle, onNavigate }: HeaderProps) {
                                   </div>
                                   <div className="text-right">
                                     <p className={`text-sm font-bold ${entry.delta >= 0 ? 'text-emerald-600 dark:text-emerald-300' : 'text-red-600 dark:text-red-300'}`}>
-                                      {entry.delta >= 0 ? '+' : ''}{entry.delta.toLocaleString(languageLocales[language])}
+                                      {formatCoinAmount(language, entry.delta, true)}
                                     </p>
                                     <p className="mt-0.5 text-[10px] text-gray-400 dark:text-slate-400">
-                                      {entry.balance_after.toLocaleString(languageLocales[language])} pts
+                                      {formatCoinAmount(language, entry.balance_after)}
                                     </p>
                                   </div>
                                 </div>

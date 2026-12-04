@@ -4,7 +4,7 @@ import HomePage from '../../src/pages/HomePage';
 import type { PracticeProgressSession } from '../../src/lib/practice';
 import { notifyPracticeProgressChanged, PRACTICE_PROGRESS_CHANGED_STORAGE_KEY } from '../../src/lib/practiceProgressEvents';
 
-const mocks = vi.hoisted(() => ({ loadProgress: vi.fn(), loadExamActivity: vi.fn(), loadBattleActivity: vi.fn(), from: vi.fn() }));
+const mocks = vi.hoisted(() => ({ loadProgress: vi.fn(), loadExamActivity: vi.fn(), loadBattleActivity: vi.fn(), from: vi.fn(), rpc: vi.fn() }));
 vi.mock('../../src/lib/examActivity', () => ({ loadExamActivity: mocks.loadExamActivity }));
 vi.mock('../../src/lib/battleActivity', () => ({ loadBattleActivity: mocks.loadBattleActivity }));
 vi.mock('../../src/contexts/AuthContext', () => ({
@@ -19,7 +19,7 @@ vi.mock('../../src/lib/practice', async importOriginal => ({
   ...await importOriginal<typeof import('../../src/lib/practice')>(),
   loadPracticeProgress: mocks.loadProgress,
 }));
-vi.mock('../../src/lib/supabase', () => ({ supabase: { from: mocks.from } }));
+vi.mock('../../src/lib/supabase', () => ({ isSupabaseEnabled: true, supabase: { from: mocks.from, rpc: mocks.rpc } }));
 
 function progress(correct: boolean[]): PracticeProgressSession[] {
   return [{
@@ -50,6 +50,43 @@ beforeEach(() => {
   mocks.loadProgress.mockResolvedValue(progress([true]));
   mocks.loadExamActivity.mockResolvedValue([]);
   mocks.loadBattleActivity.mockResolvedValue([]);
+  mocks.rpc.mockResolvedValue({ data: null, error: null });
+});
+
+it('shows distinct study goal progress and refreshes after a saved answer', async () => {
+  const goal = { study_date: '2026-12-02', answered: 9, target: 10, completed: false, streak_days: 3 };
+  mocks.rpc.mockResolvedValue({ data: goal, error: null });
+  render(<HomePage currentPage="home" onNavigate={() => {}} />);
+  await flush();
+
+  expect(screen.getByText('9 of 10 distinct questions answered')).toBeTruthy();
+  expect(screen.getByText('Study streak: 3 days')).toBeTruthy();
+  mocks.rpc.mockResolvedValue({ data: { ...goal, answered: 10, completed: true, streak_days: 4 }, error: null });
+  act(() => notifyPracticeProgressChanged());
+  await flush();
+
+  expect(screen.getByText('Daily goal completed')).toBeTruthy();
+  expect(screen.getByText('Study streak: 4 days')).toBeTruthy();
+});
+
+it('refreshes the daily goal when an open dashboard crosses midnight in Tokyo', async () => {
+  vi.useFakeTimers();
+  vi.setSystemTime(new Date('2026-12-02T14:59:45Z'));
+  const goal = { study_date: '2026-12-02', answered: 10, target: 10, completed: true, streak_days: 3 };
+  mocks.rpc.mockResolvedValue({ data: goal, error: null });
+  const dashboard = render(<HomePage currentPage="home" onNavigate={() => {}} />);
+  try {
+    await flush();
+    expect(screen.getByText('Daily goal completed')).toBeTruthy();
+
+    mocks.rpc.mockResolvedValue({ data: { ...goal, study_date: '2026-12-03', answered: 0, completed: false }, error: null });
+    await act(async () => { await vi.advanceTimersByTimeAsync(30_000); });
+    expect(screen.getByText('0 of 10 distinct questions answered')).toBeTruthy();
+    expect(screen.getByText('Study streak: 3 days')).toBeTruthy();
+  } finally {
+    dashboard.unmount();
+    vi.useRealTimers();
+  }
 });
 
 it('loads saved mock exam history on login without any practice sessions', async () => {

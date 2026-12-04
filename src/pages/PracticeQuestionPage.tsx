@@ -1,13 +1,14 @@
-import { languageLocales, translateMessage, translate } from '../i18n';
+import { formatCoinAmount, translateMessage, translate } from '../i18n';
 import { useState, useEffect, useMemo, useRef } from 'react';
 import { ChevronLeft, ChevronRight, CheckCircle, XCircle, Flag, ArrowLeft, Sparkles, Loader, MessageCircle } from 'lucide-react';import Layout from '../components/Layout';
-import { supabase } from '../lib/supabase';
+import { isSupabaseEnabled, supabase } from '../lib/supabase';
 import { notifyPracticeProgressChanged } from '../lib/practiceProgressEvents';
 import { useAuth } from '../contexts/AuthContext';
 import { useLanguage } from '../contexts/LanguageContext';
 import { getQuestionExplanation, loadAiImageInputs } from '../lib/aiChat';
 import { practiceErrorMessage, type PracticeAnswer } from '../lib/practice';
-import { awardLocalAnswerPoints, DEFAULT_POINT_SETTINGS, fetchPointSettings } from '../lib/points';
+import { awardLocalAnswerPoints, hasLocalStudyReward } from '../lib/points';
+import { hasEarnedPracticeReward, submitStudyPracticeAnswer, type GradedPracticeAnswer } from '../lib/studyRewards';
 import { Question, AnswerChoice, Page } from '../types';
 import { AnswerChoiceContent, QuestionImage } from '../components/QuestionMedia';
 import { formatExamPeriod } from '../lib/examDate';
@@ -205,11 +206,8 @@ export default function PracticeQuestionPage({
   const [questionFlags, setQuestionFlags] = useState<Record<string, QuestionFlagLevel>>({});
   const [flagSaving, setFlagSaving] = useState(false);
   const [flagError, setFlagError] = useState('');
-  const [answerPointsAdded, setAnswerPointsAdded] = useState<number | null>(null);
-  const [practicePointValues, setPracticePointValues] = useState({
-    correct: DEFAULT_POINT_SETTINGS.practice_correct_points,
-    wrong: DEFAULT_POINT_SETTINGS.practice_wrong_points,
-  });
+  const [answerReward, setAnswerReward] = useState<GradedPracticeAnswer | null>(null);
+  const [claimedQuestion, setClaimedQuestion] = useState<string | null>(null);
   const [randomizeAnswerChoices] = useState(getRandomizeAnswerChoicesPreference);
   const answerChoiceOrders = useMemo(
     () => createAnswerChoiceOrders(questions, randomizeAnswerChoices),
@@ -217,6 +215,9 @@ export default function PracticeQuestionPage({
   );
 
   const question = questions[currentIndex];
+  const questionId = question?.id;
+  const showClaimed = answerReward?.reward_status === 'already_claimed' ||
+    (answerReward?.reward_status !== 'earned' && claimedQuestion === questionId);
   const choices: AnswerChoice[] = question
     ? (answerChoiceOrders.get(question.id) ?? [])
     : [];
@@ -276,19 +277,19 @@ export default function PracticeQuestionPage({
   }, [currentIndex]);
 
   useEffect(() => {
-    let cancelled = false;
-    fetchPointSettings().then(settings => {
-      if (cancelled) return;
-      const values = new Map(settings.map(setting => [setting.key, setting.value]));
-      setPracticePointValues({
-        correct: values.get('practice_correct_points') ?? DEFAULT_POINT_SETTINGS.practice_correct_points,
-        wrong: values.get('practice_wrong_points') ?? DEFAULT_POINT_SETTINGS.practice_wrong_points,
-      });
+    if (!questionId || !user?.id) return;
+    if (!isSupabaseEnabled) {
+      setClaimedQuestion(hasLocalStudyReward(user.id, 'practice', questionId) ? questionId : null);
+      return;
+    }
+    let current = true;
+    hasEarnedPracticeReward(questionId).then(earned => {
+      if (current) setClaimedQuestion(earned ? questionId : null);
     }).catch(() => {
-      // Keep the default practice rewards when settings are unavailable.
+      if (current) setClaimedQuestion(null);
     });
-    return () => { cancelled = true; };
-  }, []);
+    return () => { current = false; };
+  }, [questionId, user?.id]);
 
   useEffect(() => {
     if (!user?.id) return;
@@ -311,26 +312,33 @@ export default function PracticeQuestionPage({
     savingRef.current = true;
     setSaving(true);
     setSaveError("");
-    const correct = choices.find((c) => c.id === choiceId)?.is_correct ?? false;
     try {
-      const { error } = await supabase.from("session_answers").insert({
-        session_id: sessionId,
-        question_id: question.id,
-        selected_choice_id: choiceId,
-        is_correct: correct,
-      });
-      if (error) throw error;
-      if (user) void awardLocalAnswerPoints(user.id, correct, "practice");
-      const pointsAdded = correct ? practicePointValues.correct : practicePointValues.wrong;
-      setAnswerPointsAdded(pointsAdded);
-      notifyPracticeProgressChanged(pointsAdded);
-      setSelectedChoiceId(choiceId);
+      let result: GradedPracticeAnswer;
+      if (isSupabaseEnabled) {
+        result = await submitStudyPracticeAnswer(sessionId, question.id, choiceId);
+      } else {
+        const correct = choices.find((c) => c.id === choiceId)?.is_correct ?? false;
+        const { error } = await supabase.from('session_answers').insert({
+          session_id: sessionId, question_id: question.id, selected_choice_id: choiceId, is_correct: correct,
+        });
+        if (error) throw error;
+        const claimed = Boolean(user && hasLocalStudyReward(user.id, 'practice', question.id));
+        result = {
+          choice_id: choiceId,
+          is_correct: correct,
+          coins_awarded: user ? awardLocalAnswerPoints(user.id, correct, 'practice', question.id) : 0,
+          reward_status: claimed ? 'already_claimed' : correct ? 'earned' : 'incorrect',
+        };
+      }
+      setAnswerReward(result);
+      notifyPracticeProgressChanged(result.coins_awarded);
+      setSelectedChoiceId(result.choice_id);
       setAnswered(true);
       setAiExplanation(null);
       setCanContinueAIConversation(false);
       setAnswers((prev) => [
         ...prev.filter((item) => item.questionId !== question.id),
-        { questionId: question.id, choiceId, isCorrect: correct },
+        { questionId: question.id, choiceId: result.choice_id, isCorrect: result.is_correct },
       ]);
     } catch (error) {
       setSaveError(
@@ -431,7 +439,7 @@ export default function PracticeQuestionPage({
     setCurrentIndex(index);
     setSelectedChoiceId(priorAnswer?.choiceId ?? null);
     setAnswered(Boolean(priorAnswer));
-    setAnswerPointsAdded(null);
+    setAnswerReward(null);
     setAiExplanation(null);
     setCanContinueAIConversation(false);
   }
@@ -633,15 +641,18 @@ export default function PracticeQuestionPage({
               </p>
               <QuestionImage question={question} />
               {question.question_type === "tree" && <TreeDiagram />}
+              {showClaimed && <p role="status" className="mt-3 text-xs font-medium text-slate-600 dark:text-slate-300">{translate(language, 'studyRewards.alreadyClaimed')}</p>}
             </div>
 
             {/* Choices */}
             <div className="space-y-3">
               {choices.map((choice, idx) => {
+                const savedAnswer = answersByQuestionId.get(question.id);
+                const choiceIsCorrect = savedAnswer?.choiceId === choice.id ? savedAnswer.isCorrect : choice.is_correct;
                 let stateClass =
                   "border-gray-200 bg-white hover:border-blue-300 hover:bg-blue-50/30";
                 if (answered) {
-                  if (choice.is_correct)
+                  if (choiceIsCorrect)
                     stateClass = "border-emerald-500 bg-emerald-50";
                   else if (choice.id === selectedChoiceId)
                     stateClass = "border-red-400 bg-red-50";
@@ -665,34 +676,20 @@ export default function PracticeQuestionPage({
                       choice={choice}
                       displayIndex={idx}
                     />
-                    {answered && choice.is_correct && (
+                    {answered && choiceIsCorrect && (
                       <>
                         <CheckCircle className="w-5 h-5 text-emerald-500 shrink-0" />
-                        {choice.id === selectedChoiceId && answerPointsAdded !== null && (
+                        {choice.id === selectedChoiceId && answerReward && answerReward.coins_awarded > 0 && (
                           <span
                             key={`${question.id}-${selectedChoiceId}`}
                             className="point-gain inline-flex shrink-0 items-center rounded-full bg-emerald-100 px-2 py-1 text-xs font-extrabold text-emerald-700"
                           >
-                            +{answerPointsAdded.toLocaleString(languageLocales[language])}
+                            {formatCoinAmount(language, answerReward.coins_awarded, true)}
                           </span>
                         )}
                       </>
                     )}
-                    {answered &&
-                      !choice.is_correct &&
-                      choice.id === selectedChoiceId && (
-                        <>
-                          <XCircle className="w-5 h-5 text-red-500 shrink-0" />
-                          {answerPointsAdded !== null && (
-                            <span
-                              key={`${question.id}-${selectedChoiceId}`}
-                              className="point-gain inline-flex shrink-0 items-center rounded-full bg-emerald-100 px-2 py-1 text-xs font-extrabold text-emerald-700"
-                            >
-                              +{answerPointsAdded.toLocaleString(languageLocales[language])}
-                            </span>
-                          )}
-                        </>
-                      )}
+                    {answered && !choiceIsCorrect && choice.id === selectedChoiceId && <XCircle className="w-5 h-5 text-red-500 shrink-0" />}
                   </button>
                 );
               })}

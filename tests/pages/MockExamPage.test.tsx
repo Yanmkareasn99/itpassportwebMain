@@ -6,6 +6,7 @@ import { PRACTICE_PROGRESS_CHANGED_EVENT } from '../../src/lib/practiceProgressE
 const mocks = vi.hoisted(() => ({
   user: null as { id: string } | null,
   from: vi.fn(),
+  rpc: vi.fn(),
   settings: { question_count: 2, duration_minutes: 1, passing_score_percent: 50 },
   settingsPromise: null as Promise<{ question_count: number; duration_minutes: number; passing_score_percent: number }> | null,
 }));
@@ -23,10 +24,13 @@ vi.mock('../../src/lib/practice', () => ({
     question_text: `Question ${id}`,
     answer_choices: [{ id: `a${id}`, is_correct: true, sort_order: 0 }],
   })),
+  loadQuestionsByIds: async (ids: string[]) => ids.map(id => ({
+    id, question_text: `Question ${id}`, answer_choices: [{ id: `a${id}`, is_correct: true, sort_order: 0 }],
+  })),
 }));
 vi.mock('../../src/lib/supabase', () => ({
   isSupabaseEnabled: true,
-  supabase: { from: mocks.from },
+  supabase: { from: mocks.from, rpc: mocks.rpc },
 }));
 async function flush() { await act(async () => { await Promise.resolve(); }); }
 
@@ -51,6 +55,7 @@ beforeEach(() => {
   vi.useFakeTimers();
   mocks.user = null;
   mocks.from.mockReset();
+  mocks.rpc.mockReset();
   mocks.settings = { question_count: 2, duration_minutes: 1, passing_score_percent: 50 };
   mocks.settingsPromise = null;
 });
@@ -58,15 +63,16 @@ afterEach(() => { vi.useRealTimers(); });
 
 it('notifies the dashboard after a signed-in mock exam has saved its answers', async () => {
   mocks.user = { id: 'me' };
-  let resolveAnswers!: (value: { error: null }) => void;
-  const savedAnswers = new Promise<{ error: null }>(resolve => { resolveAnswers = resolve; });
-  const insertAnswers = vi.fn().mockReturnValue(savedAnswers);
-  const sessionQuery = {
-    insert: vi.fn().mockReturnThis(), select: vi.fn().mockReturnThis(),
-    single: vi.fn().mockResolvedValue({ data: { id: 'exam' }, error: null }),
-    update: vi.fn().mockReturnThis(), eq: vi.fn().mockResolvedValue({ error: null }),
+  const result = {
+    error: null, data: { correct_answers: 1, correct_question_ids: ['1'], selected_answers: { '1': 'a1' },
+      time_taken_seconds: 60, coins_awarded: 15, already_rewarded: 0, eligible: true },
   };
-  mocks.from.mockImplementation(table => table === 'exam_answers' ? { insert: insertAnswers } : sessionQuery);
+  let resolveAnswers!: (value: typeof result) => void;
+  const savedAnswers = new Promise<typeof result>(resolve => { resolveAnswers = resolve; });
+  mocks.rpc.mockImplementation((name: string) => name === 'complete_study_mock_exam' ? savedAnswers : Promise.resolve({
+    error: null, data: { ...mocks.settings, exam_id: 'exam', question_ids: ['1', '2'],
+      server_time: '2026-12-02T00:00:00Z', deadline_at: '2026-12-02T00:01:00Z' },
+  }));
   const listener = vi.fn();
   window.addEventListener(PRACTICE_PROGRESS_CHANGED_EVENT, listener);
   try {
@@ -76,12 +82,12 @@ it('notifies the dashboard after a signed-in mock exam has saved its answers', a
     await flush();
     fireEvent.click(screen.getByRole('button', { name: /Answer/ }));
     await act(async () => { await vi.advanceTimersByTimeAsync(60_000); });
-    expect(insertAnswers).toHaveBeenCalledWith([
-      expect.objectContaining({ exam_session_id: 'exam', is_correct: true }),
-    ]);
+    expect(mocks.rpc).toHaveBeenCalledWith('complete_study_mock_exam', { target_exam: 'exam', submitted_answers: { '1': 'a1' } });
+    expect(mocks.from).not.toHaveBeenCalled();
     expect(listener).not.toHaveBeenCalled();
-    await act(async () => { resolveAnswers({ error: null }); });
+    await act(async () => { resolveAnswers(result); });
     expect(listener).toHaveBeenCalledOnce();
+    expect(screen.getByText('Mock exam reward: 15 MC')).toBeTruthy();
   } finally {
     window.removeEventListener(PRACTICE_PROGRESS_CHANGED_EVENT, listener);
   }

@@ -49,7 +49,11 @@ it('translates parameterized errors while retaining values and unknown server di
 it('has translated entries and matching interpolation parameters for every new UI key', () => {
   for (const key of Object.keys(en).filter(key => key.startsWith('ui.')) as Array<keyof typeof en>) {
     for (const catalog of [ja, vietnamese]) {
-      expect(catalog[key], key).not.toBe(en[key]);
+      if (key === 'ui.pointAmount') {
+        expect(catalog[key], key).toBe('{count} MC');
+      } else {
+        expect(catalog[key], key).not.toBe(en[key]);
+      }
       expect(catalog[key].match(/\{\w+\}/g)?.sort() ?? [], key)
         .toEqual(en[key].match(/\{\w+\}/g)?.sort() ?? []);
     }

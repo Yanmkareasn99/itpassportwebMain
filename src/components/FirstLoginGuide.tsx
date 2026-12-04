@@ -24,7 +24,6 @@ export default function FirstLoginGuide() {
   const [pointRewards, setPointRewards] = useState({
     daily: DEFAULT_POINT_SETTINGS.daily_login_points,
     correct: DEFAULT_POINT_SETTINGS.practice_correct_points,
-    wrong: DEFAULT_POINT_SETTINGS.practice_wrong_points,
   });
 
   useEffect(() => {
@@ -36,7 +35,6 @@ export default function FirstLoginGuide() {
       setPointRewards({
         daily: settingsByKey.get('daily_login_points') ?? DEFAULT_POINT_SETTINGS.daily_login_points,
         correct: settingsByKey.get('practice_correct_points') ?? DEFAULT_POINT_SETTINGS.practice_correct_points,
-        wrong: settingsByKey.get('practice_wrong_points') ?? DEFAULT_POINT_SETTINGS.practice_wrong_points,
       });
     }).catch(() => undefined);
     return () => { active = false; };
@@ -124,8 +122,8 @@ export default function FirstLoginGuide() {
             {translate(language, step.title)}
           </h3>
           <p id="first-login-guide-description" className="mt-3 text-base leading-7 text-slate-600 dark:text-slate-300">
-            {description.split(/(\{daily\}|\{correct\}|\{wrong\})/g).map((part, index) => {
-              const rewardKey = /^\{(daily|correct|wrong)\}$/.exec(part)?.[1] as keyof typeof pointRewards | undefined;
+            {description.split(/(\{daily\}|\{correct\})/g).map((part, index) => {
+              const rewardKey = /^\{(daily|correct)\}$/.exec(part)?.[1] as keyof typeof pointRewards | undefined;
               return rewardKey
                 ? <span key={index} className="font-bold text-yellow-500 dark:text-yellow-300">{pointRewards[rewardKey]}</span>
                 : part;

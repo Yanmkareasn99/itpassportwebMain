@@ -5,6 +5,7 @@ import { useLanguage } from '../../../contexts/LanguageContext';
 import { supabase } from '../../../lib/supabase';
 import { calculateAccuracy } from '../../../lib/scoring';
 import { fetchPointSettings, updatePointSetting } from '../../../lib/points';
+import { MAX_RANKED_BASE_WAGER } from '../../../lib/rankedOffers';
 import { PointSetting } from '../../../types';
 
 interface StatsData {
@@ -92,7 +93,7 @@ export default function StatsTab() {
   };
 
   async function handlePointSettingChange(key: string, value: number) {
-    const safeValue = Math.max(0, Math.round(value));
+    const safeValue = Math.max(key === 'daily_study_goal_questions' ? 1 : 0, Math.round(value));
     setPointSettings(settings => settings.map(setting =>
       setting.key === key ? { ...setting, value: safeValue } : setting,
     ));
@@ -101,7 +102,7 @@ export default function StatsTab() {
     try {
       await updatePointSetting(key, safeValue);
     } catch (saveError) {
-      setError(saveError instanceof Error ? saveError.message : 'Unable to save point setting.');
+      setError(saveError instanceof Error ? saveError.message : translate('en', 'ui.savePoints'));
     } finally {
       setSavingKey('');
     }
@@ -113,6 +114,10 @@ export default function StatsTab() {
     practice_wrong_points: translate(language, 'ui.practiceWrong'),
     mock_correct_points: translate(language, 'ui.mockCorrect'),
     mock_wrong_points: translate(language, 'ui.mockWrong'),
+    ranked_base_wager: translate(language, 'ui.rankedBaseWager'),
+    daily_study_goal_questions: translate(language, 'ui.dailyStudyGoalQuestions'),
+    daily_study_goal_points: translate(language, 'studyRewards.goalTitle'),
+    study_streak_bonus_points: translate(language, 'studyRewards.streakBonus'),
   };
 
   return (
@@ -143,7 +148,9 @@ export default function StatsTab() {
               <span className="text-xs font-semibold text-gray-500">{settingLabels[setting.key] ?? setting.key}</span>
               <input
                 type="number"
-                min={0}
+                min={setting.key === 'daily_study_goal_questions' ? 1 : 0}
+                max={setting.key === 'ranked_base_wager' ? MAX_RANKED_BASE_WAGER : undefined}
+                disabled={setting.key === 'practice_wrong_points' || setting.key === 'mock_wrong_points'}
                 value={setting.value}
                 onChange={event => void handlePointSettingChange(setting.key, Number(event.target.value))}
                 className="mt-2 w-full rounded-lg border border-gray-200 bg-white px-3 py-2 text-sm font-semibold text-gray-800 focus:outline-none focus:ring-2 focus:ring-blue-500"

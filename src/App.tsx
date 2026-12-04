@@ -7,6 +7,7 @@ import { AuthProvider, useAuth } from './contexts/AuthContext';
 import { NotificationProvider } from './contexts/NotificationContext';
 import FirstLoginGuide from './components/FirstLoginGuide';
 import { isSupabaseEnabled, supabase } from './lib/supabase';
+import { getActiveOnlineBattle } from './lib/onlineBattle';
 import type { BattleRoom, Page, Question } from './types';
 
 const AIChatPage = lazy(() => import('./pages/AIChatPage'));
@@ -208,46 +209,56 @@ export function ActiveBattleRedirector() {
   const userId = user?.id;
 
   useEffect(() => {
-    if (!isSupabaseEnabled || !userId) return;
-
-    void supabase
-      .from('battle_rooms')
-      .select('*')
-      .eq('creator_id', userId)
-      .eq('status', 'active')
-      .order('created_at', { ascending: false })
-      .limit(1)
-      .maybeSingle()
-      .then(({ data, error }) => {
-        if (error) {
-          console.warn('Failed to check active battle:', error.message);
+    if (!isSupabaseEnabled || !userId || location.pathname === '/battle') return;
+    let current = true;
+    let checking = false;
+    let recheck = false;
+    async function check() {
+      if (checking) {
+        recheck = true;
+        return;
+      }
+      checking = true;
+      try {
+        const managed = await getActiveOnlineBattle().catch(() => null);
+        if (!current) return;
+        if (managed?.match_id) {
+          navigate('/battle');
           return;
         }
-        const room = data as BattleRoom | null;
-        if (room?.opponent_id && location.pathname !== '/battle') navigate('/battle');
-      });
-  }, [location.pathname, navigate, userId]);
-
-  useEffect(() => {
-    if (!isSupabaseEnabled || !userId) return;
-
+        const { data, error } = await supabase.from('battle_rooms').select('*')
+          .eq('creator_id', userId).eq('status', 'active')
+          .order('created_at', { ascending: false }).limit(1).maybeSingle();
+        if (current && !error && (data as BattleRoom | null)?.opponent_id) navigate('/battle');
+      } catch {
+        // A later focus or network event rechecks the server.
+      } finally {
+        checking = false;
+        if (current && recheck) {
+          recheck = false;
+          void check();
+        }
+      }
+    }
+    void check();
+    window.addEventListener('online', check);
+    window.addEventListener('focus', check);
     const channel = supabase
       .channel(`creator-active-battle-${userId}`)
       .on('postgres_changes', {
         event: 'UPDATE',
         schema: 'public',
-        table: 'battle_rooms',
-        filter: `creator_id=eq.${userId}`,
-      }, payload => {
-        const room = payload.new as BattleRoom;
-        if (room.status === 'active' && room.opponent_id && window.location.pathname !== '/battle') {
-          navigate('/battle');
-        }
-      })
+        table: 'battle_round_signals',
+        filter: `legacy_creator_id=eq.${userId}`,
+      }, () => { void check(); })
       .subscribe();
-
-    return () => { void supabase.removeChannel(channel); };
-  }, [navigate, userId]);
+    return () => {
+      current = false;
+      window.removeEventListener('online', check);
+      window.removeEventListener('focus', check);
+      void supabase.removeChannel(channel);
+    };
+  }, [location.pathname, navigate, userId]);
 
   return null;
 }
