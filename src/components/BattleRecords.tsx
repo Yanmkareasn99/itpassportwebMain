@@ -225,9 +225,9 @@ export default function BattleRecords({ mode, playerId }: { mode: Records['mode'
   }
 
   return (
-    <section id="battle-records" aria-labelledby="battle-records-title"
+    <section id="battle-records" aria-labelledby="battle-records-panel-title"
       className="rounded-[1.75rem] border border-indigo-100 bg-white p-4 text-indigo-950 sm:p-5 dark:border-indigo-400/20 dark:bg-[#121830] dark:text-white">
-      <h2 ref={heading} tabIndex={-1} id="battle-records-title" className="scroll-mt-24 text-xl font-extrabold focus:outline-none">
+      <h2 ref={heading} tabIndex={-1} id="battle-records-panel-title" className="scroll-mt-24 text-xl font-extrabold focus:outline-none">
         {translate(language, `battleUi.${mode}`)}
       </h2>
       {mode === 'history' && <div className="my-3 grid grid-cols-1 gap-3 sm:grid-cols-2">

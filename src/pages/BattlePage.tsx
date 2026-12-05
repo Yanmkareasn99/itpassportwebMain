@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { ArrowLeft, ArrowRight, CheckCircle, Coins, Flame, Gamepad2, History, Lightbulb, ListChecks, RefreshCw, RotateCcw, Swords, Timer, Trophy, User, XCircle } from 'lucide-react';
+import {Lightbulb, ArrowLeft, ArrowRight, CheckCircle, ChevronDown, ChevronUp, Coins, Flame, Gamepad2, History, ListChecks, RefreshCw, RotateCcw, Swords, Timer, Trophy, User, XCircle } from 'lucide-react';
 import BattlePlayerRank from '../components/BattlePlayerRank';
 import BattleRecords from '../components/BattleRecords';
 import { BattleRoundQuestion, BattleScoreboard } from '../components/BattleRound';
@@ -75,12 +75,6 @@ const primaryBtn =
 const secondaryBtn =
   'inline-flex items-center justify-center gap-2 rounded-full bg-indigo-50 px-6 py-3 text-sm font-semibold text-indigo-700 transition hover:bg-indigo-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-violet-400 disabled:opacity-50 dark:bg-white/10 dark:text-slate-200 dark:hover:bg-white/15';
 
-const LOCAL_TEXT = {
-  vi: 'Hãy ôn lại các câu hỏi chưa đúng rồi thử lại nhé!',
-  en: 'Review the questions you missed and try again!',
-  ja: '間違えた問題を復習して、もう一度挑戦しましょう！',
-};
-
 function CrownIcon({ className = '' }: { className?: string }) {
   return (
     <svg viewBox="0 0 512 512" aria-hidden="true" className={className}>
@@ -126,7 +120,7 @@ function PlayerCard({ name, score, avatarUrl, crown, highlight, framed, stacked,
         {avatarUrl ? (
           <img src={avatarUrl} alt="" className="h-full w-full rounded-full object-cover" />
         ) : (
-          <User className="h-8 w-8 text-white" />
+          <User aria-hidden="true" className="h-8 w-8 text-white" />
         )}
       </span>
       <div className={`min-w-0 ${stacked ? 'text-center' : 'text-left'}`}>
@@ -202,6 +196,7 @@ export default function BattlePage({ currentPage, onNavigate }: BattlePageProps)
   const [profileNames, setProfileNames] = useState<Record<string, string>>({});
   const [profileAvatars, setProfileAvatars] = useState<Record<string, string | null>>({});
   const [records, setRecords] = useState<'leaderboard' | 'history' | null>(null);
+  const [isPlayerInfoExpanded, setIsPlayerInfoExpanded] = useState(false);
   const [onlineUserCount, setOnlineUserCount] = useState<number | null>(null);
   const [leaveConfirmationOpen, setLeaveConfirmationOpen] = useState(false);
   const [abandonConfirmationOpen, setAbandonConfirmationOpen] = useState(false);
@@ -699,7 +694,6 @@ export default function BattlePage({ currentPage, onNavigate }: BattlePageProps)
   }, [answered, handleAnswer, stage, timeLeft, waitingForOpponent]);
 
   const locale = languageLocales[language];
-  const localText = LOCAL_TEXT[language];
   const errorBox = error && (
     <div role="alert" className="rounded-2xl bg-rose-50 px-4 py-3 text-sm font-medium text-rose-700 ring-1 ring-rose-100 dark:bg-rose-500/10 dark:text-rose-300 dark:ring-rose-400/20">
       {translateMessage(language, error)}
@@ -786,73 +780,242 @@ export default function BattlePage({ currentPage, onNavigate }: BattlePageProps)
       : ranked.notice ? translate(language, `matchmaking.${ranked.notice}`) : null;
     const onlineAvailable = isSupabaseEnabled && Boolean(profile);
     const actionsBusy = loading || ranked.busy || privateRooms.busy;
+
     return (
       <Layout currentPage={currentPage} onNavigate={page => { if (!ranked.busy && !privateRooms.busy) onNavigate(page); }}
         title={translate(language, 'battlePage.battle')}>
-        <div className="mx-auto max-w-5xl space-y-4">
-          <div className="grid min-w-0 gap-4 lg:grid-cols-[1.25fr_1fr]">
-            <section aria-labelledby="battle-lobby-title" className="min-w-0 overflow-hidden rounded-[1.75rem] border border-indigo-300/20 bg-[#151c3b] text-white shadow-lg">
-              <img src="/manabi-battle.logo.png" alt="Manabi Battle" draggable={false} width={2048} height={768}
-                className="aspect-[8/3] w-full select-none object-cover" />
-              <div className="space-y-4 p-4 sm:p-6">
-                <div>
-                  <h2 id="battle-lobby-title" className="text-2xl font-black leading-tight tracking-tight sm:text-3xl">{translate(language, 'battleUi.rankedMatch')}</h2>
-                  <p className="mt-1.5 text-sm leading-relaxed text-indigo-100">{translate(language, 'battleUi.rankedDescription')}</p>
+        <div className="mx-auto max-w-6xl space-y-6">
+
+          {/* 1. PLAYER PROFILE */}
+          {profile && (
+            <section aria-label="Player information"
+              className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm dark:border-slate-700 dark:bg-slate-900/50">
+              <button type="button" aria-expanded={isPlayerInfoExpanded} aria-controls="battle-player-details"
+                onClick={() => setIsPlayerInfoExpanded(value => !value)}
+                className="flex w-full min-w-0 items-center gap-3 px-4 py-3.5 text-left transition hover:bg-slate-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-indigo-500 dark:hover:bg-white/5 sm:px-5">
+                <span className="flex h-12 w-12 shrink-0 items-center justify-center overflow-hidden rounded-full bg-indigo-100 ring-2 ring-indigo-200 dark:bg-indigo-400/15 dark:ring-indigo-300/20">
+                  {profile.avatar_url ? (
+                    <img src={profile.avatar_url} alt="" className="h-full w-full object-cover" />
+                  ) : (
+                    <User aria-hidden="true" className="h-5 w-5 text-indigo-700 dark:text-indigo-200" />
+                  )}
+                </span>
+                <span className="min-w-0 flex-1">
+                  <span className="block truncate text-sm font-bold text-slate-900 dark:text-white">{profile.name}</span>
+                  <span className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-slate-500 dark:text-slate-400">
+                    <span className="inline-flex items-center gap-1.5 font-semibold text-amber-600 dark:text-amber-300">
+                      <Coins aria-hidden="true" className="h-3.5 w-3.5" />
+                      {balance === null ? '—' : balance.toLocaleString(locale)} pts
+                    </span>
+                    <span className="inline-flex items-center gap-1.5">
+                      <span aria-hidden="true" className={`h-2 w-2 rounded-full ${onlineAvailable ? 'bg-emerald-500' : 'bg-slate-400'}`} />
+                      {onlineAvailable ? translate(language, 'ui.usersOnline', { count: onlineUserCount ?? 0 }) : translate(language, 'ui.onlineRequired')}
+                    </span>
+                  </span>
+                </span>
+                <span className="hidden shrink-0 text-xs font-semibold text-indigo-600 dark:text-indigo-300 sm:inline">
+                  {isPlayerInfoExpanded ? translate(language, 'battlePage.hideDetails') : translate(language, 'battlePage.viewDetails')}
+                </span>
+                <span className="shrink-0 text-slate-500 dark:text-slate-400">
+                  {isPlayerInfoExpanded ? <ChevronUp aria-hidden="true" className="h-5 w-5" /> : <ChevronDown aria-hidden="true" className="h-5 w-5" />}
+                </span>
+              </button>
+              <div id="battle-player-details" aria-hidden={!isPlayerInfoExpanded}
+                className={`grid transition-[grid-template-rows,opacity,visibility] duration-300 ease-in-out motion-reduce:transition-none ${
+                  isPlayerInfoExpanded ? 'visible grid-rows-[1fr] opacity-100' : 'invisible grid-rows-[0fr] opacity-0'
+                }`}>
+                <div className="min-h-0 overflow-hidden">
+                  <div className="border-t border-slate-200 px-3 py-3 dark:border-slate-700 sm:px-5">
+                    <BattlePlayerRank key={profile.id} online={onlineAvailable} />
+                  </div>
+                </div>
+              </div>
+            </section>
+          )}
+
+          {/* PAGE INTRO */}
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="flex w-full items-center justify-center">
+              <img
+                src="/manabi-battle.logo.png"
+                alt="Manabi Battle"
+                draggable={false}
+                className="block h-auto w-[60%] select-none object-contain"
+              />
+            </div>
+            <div className="flex items-center gap-3">
+              <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-slate-500 dark:text-slate-400">
+                <span className={`h-2 w-2 rounded-full ${onlineAvailable ? 'bg-emerald-500' : 'bg-slate-400'}`} />
+                {onlineAvailable && (onlineUserCount === null
+                  ? translate(language, 'ui.checkingOnlineUsers')
+                  : translate(language, 'ui.usersOnline', { count: onlineUserCount }))}
+                {!onlineAvailable && translate(language, 'ui.onlineRequired')}
+              </span>
+              {soundControl}
+            </div>
+          </div>
+
+          {/* 2. GAME MODES */}
+          <section aria-labelledby="battle-modes-title" className="space-y-3">
+            <div className="flex items-end justify-between gap-3">
+              <div>
+                <h3 id="battle-modes-title" className="text-base font-extrabold text-slate-900 dark:text-white">
+                  {translate(language, 'battlePage.gameModes')}
+                </h3>
+                <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
+                  {translate(language, 'battlePage.gameModesSubtitle')}
+                </p>
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 items-stretch gap-3 lg:grid-cols-3">
+              {/* Random matchmaking */}
+              <section aria-labelledby="ranked-match-title"
+                className="flex min-w-0 flex-col rounded-2xl border border-indigo-200 bg-gradient-to-br from-indigo-50 via-white to-white p-4 shadow-sm dark:border-indigo-400/25 dark:from-indigo-500/10 dark:via-slate-900 dark:to-slate-900 sm:p-5">
+                <div className="flex items-start justify-between gap-3">
+                  <span className="flex h-10 w-10 items-center justify-center rounded-xl bg-indigo-600 text-white shadow-sm">
+                    <Swords aria-hidden="true" className="h-5 w-5" />
+                  </span>
+                  <span className="rounded-full bg-emerald-50 px-2.5 py-1 text-[10px] font-bold uppercase tracking-wide text-emerald-700 dark:bg-emerald-400/10 dark:text-emerald-300">
+                    {translate(language, 'battlePage.online')}
+                  </span>
+                </div>
+                <div className="mt-4 flex-1">
+                  <h4 id="ranked-match-title" className="text-base font-extrabold text-slate-900 dark:text-white">
+                    {translate(language, 'battleUi.rankedMatch')}
+                  </h4>
+                  <p className="mt-1.5 min-h-[3rem] text-sm leading-6 text-slate-600 dark:text-slate-300">
+                    {translate(language, 'battleUi.rankedDescription')}
+                  </p>
                 </div>
                 <button type="button" onClick={() => void ranked.begin()}
                   disabled={actionsBusy || !onlineAvailable || rankedStatus?.status === 'unavailable' ||
                     rankedStatus?.status === 'cooldown' || rankedStatus?.status === 'busy'}
-                  className="flex min-h-14 w-full items-center justify-center gap-3 rounded-xl bg-cyan-300 px-4 py-3 text-base font-black text-[#102035] shadow-sm hover:bg-cyan-200 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-cyan-200 disabled:opacity-60 sm:text-lg">
-                  <Swords aria-hidden="true" className="h-5 w-5 shrink-0" />
+                  className="mt-4 flex min-h-12 w-full items-center justify-center gap-2 rounded-xl bg-indigo-600 px-4 py-3 text-sm font-bold text-white transition hover:bg-indigo-500 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-indigo-500 disabled:cursor-not-allowed disabled:opacity-50">
+                  <Swords aria-hidden="true" className="h-4 w-4 shrink-0" />
                   {translate(language, ranked.busy ? 'battlePage.findingMatch' : 'battlePage.findMatch')}
-                  <ArrowRight aria-hidden="true" className="h-5 w-5 shrink-0" />
+                  <ArrowRight aria-hidden="true" className="h-4 w-4 shrink-0" />
                 </button>
-                <div className="flex flex-wrap items-center justify-between gap-2.5 text-indigo-100">
-                  <p className="flex items-center gap-2 text-xs font-semibold">
-                    <span aria-hidden="true" className="h-2 w-2 shrink-0 rounded-full bg-teal-300" />
-                    {onlineAvailable && (onlineUserCount === null ? translate(language, 'ui.checkingOnlineUsers')
-                      : translate(language, 'ui.usersOnline', { count: onlineUserCount }))}
-                    {!onlineAvailable && translate(language, 'ui.onlineRequired')}
-                  </p>
-                  {soundControl}
+                {rankedMessage && <p role="status" className="mt-3 text-xs leading-5 text-slate-500 dark:text-slate-400">{rankedMessage}</p>}
+                {ranked.error && <p role="alert" className="mt-2 text-xs text-rose-600 dark:text-rose-300">{translate(language, 'matchmaking.connectionError')}</p>}
+              </section>
+
+              {/* Private room / friends */}
+              <section aria-label={translate(language, 'battlePage.playWithFriends')}
+                className="flex min-w-0 flex-col rounded-2xl border border-slate-200 bg-white p-4 shadow-sm dark:border-slate-700 dark:bg-slate-900/50 sm:p-5">
+                <div className="mb-4 flex items-start justify-between gap-3">
+                  <span className="flex h-10 w-10 items-center justify-center rounded-xl bg-sky-100 text-sky-700 dark:bg-sky-400/10 dark:text-sky-300">
+                    <User aria-hidden="true" className="h-5 w-5" />
+                  </span>
+                  <span className="rounded-full bg-slate-100 px-2.5 py-1 text-[10px] font-bold uppercase tracking-wide text-slate-600 dark:bg-white/10 dark:text-slate-300">
+                    {translate(language, 'battlePage.private')}
+                  </span>
                 </div>
-                {rankedMessage && <p role="status" className="text-sm text-indigo-100">{rankedMessage}</p>}
-                {ranked.error && <p role="alert" className="text-sm font-medium text-rose-200">{translate(language, 'matchmaking.connectionError')}</p>}
+                <div className="mb-4">
+                  <h4 className="text-base font-extrabold text-slate-900 dark:text-white">
+                    {translate(language, 'battlePage.playWithFriends')}
+                  </h4>
+                  <p className="mt-1.5 text-sm leading-6 text-slate-600 dark:text-slate-300">
+                    {translate(language, 'battlePage.playWithFriendsDescription')}
+                  </p>
+                </div>
+                <div className="mt-auto w-full">
+                  <PrivateRoomEntry controller={privateRooms} disabled={actionsBusy || !onlineAvailable} />
+                </div>
+              </section>
+
+              {/* Training against computer */}
+              <section aria-labelledby="training-battle-title"
+                className="flex min-w-0 flex-col rounded-2xl border border-slate-200 bg-white p-4 shadow-sm dark:border-slate-700 dark:bg-slate-900/50 sm:p-5">
+                <div className="flex items-start justify-between gap-3">
+                  <span className="flex h-10 w-10 items-center justify-center rounded-xl bg-violet-100 text-violet-700 dark:bg-violet-400/10 dark:text-violet-300">
+                    <Gamepad2 aria-hidden="true" className="h-5 w-5" />
+                  </span>
+                  <span className="rounded-full bg-violet-50 px-2.5 py-1 text-[10px] font-bold uppercase tracking-wide text-violet-700 dark:bg-violet-400/10 dark:text-violet-300">
+                    Computer
+                  </span>
+                </div>
+                <div className="mt-4">
+                  <h4 id="training-battle-title" className="text-base font-extrabold text-slate-900 dark:text-white">
+                    {translate(language, 'battlePage.trainingBattle')}
+                  </h4>
+                  <p className="mt-1.5 text-sm leading-6 text-slate-600 dark:text-slate-300">
+                    {translate(language, 'battlePage.trainingDescription')}
+                  </p>
+                </div>
+                <div className="mt-4 space-y-2">
+                  <label htmlFor="training-difficulty" className="block text-xs font-bold text-slate-700 dark:text-slate-200">
+                    {translate(language, 'battleUi.trainingDifficulty')}
+                  </label>
+                  <select id="training-difficulty" value={trainingDifficulty}
+                    onChange={event => setTrainingDifficulty(event.target.value as TrainingDifficulty)}
+                    disabled={actionsBusy}
+                    className="min-h-11 w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-sm font-medium text-slate-800 outline-none transition focus:border-violet-500 focus:ring-2 focus:ring-violet-500/20 disabled:opacity-50 dark:border-slate-600 dark:bg-slate-800 dark:text-slate-100">
+                    <option value="easy">{translate(language, 'practiceListPage.easy')}</option>
+                    <option value="normal">{translate(language, 'practiceListPage.medium')}</option>
+                    <option value="hard">{translate(language, 'practiceListPage.hard')}</option>
+                  </select>
+                </div>
+                <button type="button" onClick={() => void startTrainingBattle(trainingDifficulty)}
+                  disabled={actionsBusy || !profile}
+                  className="mt-4 flex min-h-12 w-full items-center justify-center gap-2 rounded-xl bg-violet-600 px-4 py-3 text-sm font-bold text-white transition hover:bg-violet-500 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-violet-500 disabled:cursor-not-allowed disabled:opacity-50">
+                  <Gamepad2 aria-hidden="true" className="h-4 w-4" />
+                  {translate(language, 'battlePage.startTraining')}
+                  <ArrowRight aria-hidden="true" className="h-4 w-4" />
+                </button>
+              </section>
+            </div>
+          </section>
+
+          {/* 3. RANKING & HISTORY */}
+          <section aria-labelledby="battle-records-title"
+            className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm dark:border-slate-700 dark:bg-slate-900/50">
+            <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 px-4 py-4 dark:border-slate-700 sm:px-5">
+              <div>
+                <h3 id="battle-records-title" className="text-base font-extrabold text-slate-900 dark:text-white">
+                  {translate(language, 'battlePage.recordsTitle')}
+                </h3>
+                <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
+                  {translate(language, 'battlePage.recordsSubtitle')}
+                </p>
               </div>
-            </section>
-            {profile && <BattlePlayerRank key={profile.id} playerName={profile.name} avatarUrl={profile.avatar_url} balance={balance} online={onlineAvailable} />}
-          </div>
-          <div className="grid auto-rows-fr grid-cols-2 gap-2.5 sm:grid-cols-5" aria-label={translate(language, 'battlePage.battle')}>
-            <PrivateRoomEntry controller={privateRooms} disabled={actionsBusy || !onlineAvailable} />
-            <button type="button" onClick={() => void startTrainingBattle(trainingDifficulty)} disabled={actionsBusy || !profile}
-              className="battle-lobby-action flex-col py-3 sm:min-h-20">
-              <Gamepad2 aria-hidden="true" className="h-5 w-5 text-indigo-700 dark:text-indigo-200" />
-              {translate(language, 'battlePage.trainingBattle')}
-            </button>
-            {([
-              ['leaderboard', Trophy],
-              ['history', History],
-            ] as const).map(([item, Icon]) => (
-              <button key={item} type="button" disabled={!onlineAvailable} aria-expanded={records === item} aria-controls={records === item ? 'battle-records' : undefined}
-                onClick={() => setRecords(current => current === item ? null : item)}
-                className="battle-lobby-action flex-col py-3 aria-expanded:border-indigo-500 aria-expanded:bg-indigo-50 sm:min-h-20 dark:aria-expanded:bg-indigo-400/15">
-                <Icon aria-hidden="true" className="h-5 w-5 text-indigo-700 dark:text-indigo-200" />
-                {translate(language, `battleUi.${item}`)}
-              </button>
-            ))}
-          </div>
-          <label className={`flex flex-wrap items-center gap-2 text-sm font-semibold ${strong}`}>
-            {translate(language, 'battleUi.trainingDifficulty')}
-            <select value={trainingDifficulty} onChange={event => setTrainingDifficulty(event.target.value as TrainingDifficulty)}
-              disabled={loading} className={`${inner} min-h-11 max-w-full px-3 py-2 focus-visible:outline-violet-500`}>
-              <option value="easy">{translate(language, 'practiceListPage.easy')}</option>
-              <option value="normal">{translate(language, 'practiceListPage.medium')}</option>
-              <option value="hard">{translate(language, 'practiceListPage.hard')}</option>
-            </select>
-          </label>
+              <div className="flex w-full gap-2 sm:w-auto" role="group"
+                aria-label={translate(language, 'battlePage.chooseRecords')}>
+                {([
+                  ['leaderboard', Trophy],
+                  ['history', History],
+                ] as const).map(([item, Icon]) => (
+                  <button key={item} type="button" disabled={!onlineAvailable}
+                    aria-pressed={records === item}
+                    onClick={() => setRecords(current => current === item ? null : item)}
+                    className={`inline-flex min-h-10 flex-1 items-center justify-center gap-2 rounded-xl border px-4 py-2 text-sm font-bold transition disabled:cursor-not-allowed disabled:opacity-40 sm:flex-none ${
+                      records === item
+                        ? 'border-indigo-600 bg-indigo-600 text-white shadow-sm'
+                        : 'border-slate-200 bg-white text-slate-600 hover:bg-slate-50 dark:border-slate-600 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700'
+                    }`}>
+                    <Icon aria-hidden="true" className="h-4 w-4" />
+                    {translate(language, `battleUi.${item}`)}
+                  </button>
+                ))}
+              </div>
+            </div>
+            {records ? (
+              <div className="p-3 sm:p-5">
+                <BattleRecords key={records} mode={records} playerId={profile?.id} />
+              </div>
+            ) : (
+              <p className="px-4 py-5 text-center text-xs text-slate-500 dark:text-slate-400">
+                {translate(language, 'battlePage.selectRecordsHint')}
+              </p>
+            )}
+          </section>
+
           {errorBox}
-          {records && <BattleRecords key={records} mode={records} playerId={profile?.id} />}
-          {privateRoom?.state === 'completed' && <PrivateRoomPanel key={privateRoom.room_id} room={privateRoom} controller={privateRooms} />}
+
+          {privateRoom?.state === 'completed' && (
+            <PrivateRoomPanel key={privateRoom.room_id} room={privateRoom} controller={privateRooms} />
+          )}
+
           {rooms.length > 0 && (
             <section className={`${panel} space-y-3 p-5`}>
               <h3 className={`font-bold ${strong}`}>{translate(language, 'privateRoom.legacyResume')}</h3>
@@ -1077,7 +1240,7 @@ export default function BattlePage({ currentPage, onNavigate }: BattlePageProps)
 
           <div className={`${panel} flex items-center gap-4 p-4 text-left`}>
             <Lightbulb className="h-8 w-8 shrink-0 text-amber-400" />
-            <p className={`text-sm ${mute}`}>{localText}</p>
+            <p className={`text-sm ${mute}`}>{translate(language, 'battlePage.reviewMissed')}</p>
           </div>
 
           <p className={`text-xs font-medium ${mute}`}>{translate(language, 'ui.balance', { count: (balance ?? 0).toLocaleString(locale) })}</p>

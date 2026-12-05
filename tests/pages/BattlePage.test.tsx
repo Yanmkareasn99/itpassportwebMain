@@ -286,7 +286,7 @@ afterEach(() => { vi.useRealTimers(); vi.restoreAllMocks(); });
 
 async function startTraining(difficulty = 'hard') {
   fireEvent.change(screen.getByRole('combobox', { name: 'Training difficulty' }), { target: { value: difficulty } });
-  fireEvent.click(screen.getByRole('button', { name: 'Training Battle' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Start training' }));
   await settle();
 }
 
@@ -542,17 +542,23 @@ it('requires explicit surrender consent after activation, including a stale pres
 it('shows the server rating and placement progress without substituting the coin balance', async () => {
   mocks.balance = 0;
   await renderLobby();
+  fireEvent.click(screen.getByRole('button', { name: /View details/ }));
+  const playerDetails = within(document.getElementById('battle-player-details')!);
 
   expect(screen.getByText('1,000 RP')).toBeTruthy();
-  expect(screen.getByText('0 MC')).toBeTruthy();
+  expect(screen.getByText('0 pts')).toBeTruthy();
   expect(screen.getByText('Unranked')).toBeTruthy();
   expect(screen.getByText('0/5 placement matches')).toBeTruthy();
+  expect(playerDetails.queryByText('Me')).toBeNull();
+  expect(playerDetails.queryByText('0 pts')).toBeNull();
+  expect(playerDetails.queryByRole('img')).toBeNull();
 });
 
 it('shows the earned badge once placement is complete', async () => {
   mocks.getRank.mockResolvedValue({ data: { rating: 1400, placement_matches_completed: 5,
     wins: 3, losses: 1, matches_played: 5, current_win_streak: 2 }, error: null });
   await renderLobby();
+  fireEvent.click(screen.getByRole('button', { name: /View details/ }));
 
   expect(screen.getByText('1,400 RP')).toBeTruthy();
   expect(screen.getByText('Diamond')).toBeTruthy();
@@ -564,10 +570,11 @@ it('shows the earned badge once placement is complete', async () => {
 it('keeps the lobby available when the rating endpoint is unavailable', async () => {
   mocks.getRank.mockResolvedValue({ data: null, error: { message: 'Rating endpoint unavailable' } });
   await renderLobby();
+  fireEvent.click(screen.getByRole('button', { name: /View details/ }));
 
   expect(screen.getByText('Rank Points are unavailable.')).toBeTruthy();
   expect(screen.queryByText('1,000 RP')).toBeNull();
-  expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Training Battle' }).disabled).toBe(false);
+  expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Start training' }).disabled).toBe(false);
 });
 
 it('opens ranked leaderboard and caller history using the new battle records', async () => {
@@ -663,7 +670,8 @@ it('pages history and resets to page one when filtering legacy results', async (
 it('shows a deduplicated online-user count above the lobby shortcuts', async () => {
   await renderLobby();
 
-  const onlineCount = screen.getByText('2 users online');
+  const onlineCounts = screen.getAllByText('2 users online');
+  const onlineCount = onlineCounts[onlineCounts.length - 1];
   const rankings = screen.getByRole('button', { name: 'Leaderboard' });
   expect(onlineCount.compareDocumentPosition(rankings) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
 });

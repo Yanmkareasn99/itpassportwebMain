@@ -1,11 +1,9 @@
 import { useEffect, useState } from 'react';
-import { Coins } from 'lucide-react';
 import { useLanguage } from '../contexts/LanguageContext';
-import { formatCoinAmount, languageLocales, translate } from '../i18n';
+import { languageLocales, translate } from '../i18n';
 import { formatBattleWinRate } from '../lib/battleRecords';
 import { getRankProgress, PLACEMENT_MATCH_COUNT } from '../lib/ranks';
 import { supabase } from '../lib/supabase';
-import BattleAvatar from './BattleAvatar';
 import RankBadge from './RankBadge';
 
 interface PlayerRank {
@@ -17,10 +15,7 @@ interface PlayerRank {
   current_win_streak: number;
 }
 
-export default function BattlePlayerRank({ playerName, avatarUrl, balance, online }: {
-  playerName: string;
-  avatarUrl?: string | null;
-  balance: number | null;
+export default function BattlePlayerRank({ online }: {
   online: boolean;
 }) {
   const { language } = useLanguage();
@@ -58,23 +53,18 @@ export default function BattlePlayerRank({ playerName, avatarUrl, balance, onlin
   return (
     <section aria-label={translate(language, 'battleUi.rankedMatch')}
       className="flex min-w-0 flex-col justify-center gap-5 rounded-[1.75rem] border border-indigo-100 bg-white p-5 text-indigo-950 shadow-sm sm:p-6 dark:border-indigo-400/20 dark:bg-[#121830] dark:text-white">
-      <div className="flex min-w-0 flex-wrap items-center gap-3">
-        <BattleAvatar url={avatarUrl} className="h-14 w-14" />
-        <div className="min-w-0 flex-1">
-          <h2 className="break-words text-lg font-extrabold">{playerName}</h2>
-          {stats && <RankBadge rating={stats.rating} placementMatchesCompleted={stats.placement_matches_completed} />}
-        </div>
-        {balance !== null && <span aria-label={translate(language, 'ui.points')}
-          className="inline-flex shrink-0 items-center gap-1.5 rounded-xl bg-amber-100/80 px-2.5 py-2 text-sm font-bold tabular-nums text-amber-950 dark:bg-amber-300/10 dark:text-amber-200">
-          <Coins aria-hidden="true" className="h-4 w-4" />{formatCoinAmount(language, balance)}
-        </span>}
-      </div>
+      {rank === null && <p role="status" className="text-sm text-slate-600 dark:text-slate-300">
+        {translate(language, online ? 'ui.loading' : 'ui.onlineRequired')}
+      </p>}
       {rank === 'unavailable' && <p role="status" className="text-sm text-slate-600 dark:text-slate-300">{translate(language, 'rank.unavailable')}</p>}
       {stats && (
         <>
           <div>
             <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1">
-              <p className="text-2xl font-black tabular-nums">{translate(language, 'rank.amount', { count: stats.rating.toLocaleString(locale) })}</p>
+              <div className="flex flex-wrap items-center gap-2">
+                <p className="text-2xl font-black tabular-nums">{translate(language, 'rank.amount', { count: stats.rating.toLocaleString(locale) })}</p>
+                <RankBadge rating={stats.rating} placementMatchesCompleted={stats.placement_matches_completed} />
+              </div>
               <p className="text-xs font-semibold text-slate-600 dark:text-slate-300">{progressLabel}</p>
             </div>
             <div role="progressbar" aria-label={progressLabel ?? undefined} aria-valuenow={progressPercent} aria-valuemin={0} aria-valuemax={100}
