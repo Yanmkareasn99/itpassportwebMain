@@ -53,9 +53,9 @@ export default function BattleRecords({ mode }: { mode: Records['mode'] }) {
   }, [mode, retry]);
 
   return (
-    <section id="battle-records" aria-labelledby="battle-records-title"
+    <section id="battle-records" aria-labelledby="battle-records-panel-title"
       className="rounded-[1.75rem] border border-indigo-100 bg-white p-5 text-indigo-950 dark:border-indigo-400/20 dark:bg-[#121830] dark:text-white">
-      <h2 id="battle-records-title" className="text-xl font-extrabold">{translate(language, `battleUi.${mode}`)}</h2>
+      <h2 id="battle-records-panel-title" className="text-xl font-extrabold">{translate(language, `battleUi.${mode}`)}</h2>
       {!data && <p role="status" className="mt-3 text-sm">{translate(language, 'ui.loadingRanking')}</p>}
       {data === 'failed' && <div className="mt-3 flex flex-wrap items-center gap-3">
         <p role="alert" className="text-sm">{translate(language, 'battleUi.recordsError')}</p>

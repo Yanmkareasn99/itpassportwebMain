@@ -120,7 +120,7 @@ function PlayerCard({ name, score, avatarUrl, crown, highlight, framed, stacked,
         {avatarUrl ? (
           <img src={avatarUrl} alt="" className="h-full w-full rounded-full object-cover" />
         ) : (
-          <User className="h-8 w-8 text-white" />
+          <User aria-hidden="true" className="h-8 w-8 text-white" />
         )}
       </span>
       <div className={`min-w-0 ${stacked ? 'text-center' : 'text-left'}`}>
@@ -190,13 +190,13 @@ export default function BattlePage({ currentPage, onNavigate }: BattlePageProps)
   const [answered, setAnswered] = useState(false);
   const [timeLeft, setTimeLeft] = useState(DEFAULT_TIME_PER_QUESTION);
   const [balance, setBalance] = useState<number | null>(null);
-  const [isPlayerInfoExpanded, setIsPlayerInfoExpanded] = useState(false);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
   const [waitingForOpponent, setWaitingForOpponent] = useState(false);
   const [profileNames, setProfileNames] = useState<Record<string, string>>({});
   const [profileAvatars, setProfileAvatars] = useState<Record<string, string | null>>({});
   const [records, setRecords] = useState<'leaderboard' | 'history' | null>(null);
+  const [isPlayerInfoExpanded, setIsPlayerInfoExpanded] = useState(false);
   const [onlineUserCount, setOnlineUserCount] = useState<number | null>(null);
   const [leaveConfirmationOpen, setLeaveConfirmationOpen] = useState(false);
   const [abandonConfirmationOpen, setAbandonConfirmationOpen] = useState(false);
@@ -790,10 +790,7 @@ export default function BattlePage({ currentPage, onNavigate }: BattlePageProps)
           {profile && (
             <section aria-label="Player information"
               className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm dark:border-slate-700 dark:bg-slate-900/50">
-              <button
-                type="button"
-                aria-expanded={isPlayerInfoExpanded}
-                aria-controls="battle-player-details"
+              <button type="button" aria-expanded={isPlayerInfoExpanded} aria-controls="battle-player-details"
                 onClick={() => setIsPlayerInfoExpanded(value => !value)}
                 className="flex w-full min-w-0 items-center gap-3 px-4 py-3.5 text-left transition hover:bg-slate-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-indigo-500 dark:hover:bg-white/5 sm:px-5">
                 <span className="flex h-12 w-12 shrink-0 items-center justify-center overflow-hidden rounded-full bg-indigo-100 ring-2 ring-indigo-200 dark:bg-indigo-400/15 dark:ring-indigo-300/20">
@@ -829,8 +826,7 @@ export default function BattlePage({ currentPage, onNavigate }: BattlePageProps)
                 }`}>
                 <div className="min-h-0 overflow-hidden">
                   <div className="border-t border-slate-200 px-3 py-3 dark:border-slate-700 sm:px-5">
-                    <BattlePlayerRank key={profile.id} playerName={profile.name} avatarUrl={profile.avatar_url}
-                      balance={balance} online={onlineAvailable} />
+                    <BattlePlayerRank key={profile.id} online={onlineAvailable} />
                   </div>
                 </div>
               </div>
@@ -923,7 +919,7 @@ export default function BattlePage({ currentPage, onNavigate }: BattlePageProps)
                     {translate(language, 'battlePage.playWithFriendsDescription')}
                   </p>
                 </div>
-                <div className="mt-auto">
+                <div className="mt-auto w-full">
                   <PrivateRoomEntry controller={privateRooms} disabled={actionsBusy || !onlineAvailable} />
                 </div>
               </section>

@@ -37,14 +37,14 @@ export default function PrivateRoomEntry({ controller, disabled }: { controller:
   }
 
   return (
-    <div className="contents">
+    <div className="grid w-full grid-cols-2 gap-3">
       <button type="button" onClick={event => { trigger.current = event.currentTarget; open('create'); }} disabled={disabled || busy}
-        className="battle-lobby-action flex-col py-3 sm:min-h-20">
+        className="battle-lobby-action w-full flex-col py-3 sm:min-h-20">
         <Users aria-hidden="true" className="h-5 w-5 text-indigo-700 dark:text-indigo-200" />
         {translate(language, 'privateRoom.create')}
       </button>
       <button type="button" onClick={event => { trigger.current = event.currentTarget; open('join'); }} disabled={disabled || busy}
-        className="battle-lobby-action flex-col py-3 sm:min-h-20">
+        className="battle-lobby-action w-full flex-col py-3 sm:min-h-20">
         <KeyRound aria-hidden="true" className="h-5 w-5 text-indigo-700 dark:text-indigo-200" />
         {translate(language, 'privateRoom.join')}
       </button>
