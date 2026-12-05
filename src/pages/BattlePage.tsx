@@ -1000,8 +1000,8 @@ export default function BattlePage({ currentPage, onNavigate }: BattlePageProps)
               </div>
             </div>
             {records ? (
-              <div id="battle-records" className="p-3 sm:p-5">
-                <BattleRecords key={records} mode={records} />
+              <div className="p-3 sm:p-5">
+                <BattleRecords key={records} mode={records} playerId={profile?.id} />
               </div>
             ) : (
               <p className="px-4 py-5 text-center text-xs text-slate-500 dark:text-slate-400">
