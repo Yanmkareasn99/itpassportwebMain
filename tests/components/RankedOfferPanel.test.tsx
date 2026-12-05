@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { beforeEach, expect, it, vi } from 'vitest';
 import RankedOfferPanel from '../../src/components/RankedOfferPanel';
 import type { RankedMatchOffer } from '../../src/lib/rankedOffers';
@@ -41,7 +41,6 @@ it('renders server outcomes and submits only the offer ID and the acceptance dec
   expect(screen.getByText('Aya')).toBeTruthy();
   expect(screen.getByText('Diamond')).toBeTruthy();
   expect(screen.getByText('Platinum')).toBeTruthy();
-  expect(screen.getByRole('timer').textContent).toBe('10s to respond');
   const table = screen.getByRole('table');
   expect(within(table).getByText('+8 RP')).toBeTruthy();
   expect(within(table).getByText('+24 MC')).toBeTruthy();
@@ -89,11 +88,33 @@ it('shows net settlement after both players accept', async () => {
   expect(within(result).queryByText('+100 MC')).toBeNull();
 });
 
-it('uses the server deadline to disable acceptance and renders expiry', async () => {
-  mocks.get.mockResolvedValueOnce({ data: { ...offer, server_time: offer.expires_at }, error: null })
-    .mockResolvedValue({ data: { ...offer, state: 'expired' }, error: null });
-  render(<RankedOfferPanel />);
-  expect(await screen.findByText('The offer expired.')).toBeTruthy();
-  expect(screen.queryByRole('button', { name: 'Accept' })).toBeNull();
-  expect(mocks.respond).not.toHaveBeenCalled();
+it('counts down to the server deadline, disables responses, and renders expiry', async () => {
+  vi.useFakeTimers({ toFake: ['performance', 'setInterval', 'clearInterval'] });
+  const panel = render(<RankedOfferPanel />);
+  try {
+    await act(async () => { await vi.advanceTimersByTimeAsync(0); });
+    const timer = screen.getByRole('timer');
+    const accept = screen.getByRole<HTMLButtonElement>('button', { name: 'Accept' });
+    const decline = screen.getByRole<HTMLButtonElement>('button', { name: 'Decline' });
+    expect(timer.textContent).toBe('10s to respond');
+
+    await act(async () => { await vi.advanceTimersByTimeAsync(9_000); });
+    expect(timer.textContent).toBe('1s to respond');
+    expect(accept.disabled).toBe(false);
+    expect(decline.disabled).toBe(false);
+
+    await act(async () => { await vi.advanceTimersByTimeAsync(1_000); });
+    expect(timer.textContent).toBe('0s to respond');
+    expect(accept.disabled).toBe(true);
+    expect(decline.disabled).toBe(true);
+
+    mocks.get.mockResolvedValue({ data: { ...offer, state: 'expired' }, error: null });
+    await act(async () => { await vi.advanceTimersByTimeAsync(1_000); });
+    expect(screen.getByText('The offer expired.')).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Accept' })).toBeNull();
+    expect(mocks.respond).not.toHaveBeenCalled();
+  } finally {
+    panel.unmount();
+    vi.useRealTimers();
+  }
 });
