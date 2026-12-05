@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { Coins } from 'lucide-react';
 import { useLanguage } from '../contexts/LanguageContext';
 import { formatCoinAmount, languageLocales, translate } from '../i18n';
+import { formatBattleWinRate } from '../lib/battleRecords';
 import { getRankProgress, PLACEMENT_MATCH_COUNT } from '../lib/ranks';
 import { supabase } from '../lib/supabase';
 import BattleAvatar from './BattleAvatar';
@@ -85,7 +86,7 @@ export default function BattlePlayerRank({ playerName, avatarUrl, balance, onlin
             {([
               ['ui.wins', stats.wins.toLocaleString(locale)],
               ['battleUi.losses', stats.losses.toLocaleString(locale)],
-              ['battleUi.winRate', (stats.matches_played ? stats.wins / stats.matches_played : 0).toLocaleString(locale, { style: 'percent', maximumFractionDigits: 1 })],
+              ['battleUi.winRate', formatBattleWinRate(language, stats.wins, stats.matches_played)],
               ['battleUi.winStreak', stats.current_win_streak.toLocaleString(locale)],
             ] as const).map(([label, value]) => (
               <div key={label} className="min-w-0 rounded-xl bg-indigo-50 p-2.5 dark:bg-white/5">

@@ -244,6 +244,14 @@ Results use the saved RP and wallet snapshots, even if a player earned or spent 
 
 Local Chromium checks exercised the lobby, offer, arena, result and review in desktop light mode and mobile dark mode with reduced motion. They checked keyboard focus, the saved sound setting and the standalone PWA manifest. PostgreSQL integration checks covered winner and loser snapshots, zero wagers, private results and review access. The upgrade check preserved wallet and ledger data and recovered historical snapshots where the ledger supported them. [Battle page tests](../tests/pages/BattlePage.test.tsx) · [Round integration tests](../tests/db/synchronized_battle.sql) · [Wager integration tests](../tests/db/ranked_wagers.sql)
 
+### Phase 13 implementation
+
+The leaderboard shows placed players in descending RP order, with player ID as the tie-breaker. The signed-in player’s statistics and position load independently from the visible page. Win rate divides wins by all rated outcomes, including draws and forfeits. The highest RP includes placement matches, and the highest achieved badge uses results from the fifth completed placement onward. Net ranked coins use settled wagers, including surviving coin ledger records where the room was deleted. [Standings migration](../supabase/migrations/20261203007000_add_battle_standings_and_filtered_history.sql)
+
+Battle history applies the selected mode and result before paging, including forfeits in wins and losses. It displays saved scores, available RP and MC changes, and local timestamps. Legacy matches have their own label and show MC changes when room-linked ledger entries verify the net amount. Private outcomes stay out of ranked statistics, and training results remain local to the training session. [Battle records interface](../src/components/BattleRecords.tsx)
+
+The PostgreSQL suite covers tied and unplaced players, zero-match statistics, cross-account isolation, open wagers, filtered pages and legacy history. The upgrade replay preserved existing ranked outcomes, wallets, and legacy records. Chromium checks covered standings, pagination and combined history filters in desktop light mode and mobile dark mode. [Database records tests](../tests/db/battle_records.sql) · [Battle page tests](../tests/pages/BattlePage.test.tsx)
+
 ### Phase sequence
 
 | Phase | Scope and verification checkpoint |

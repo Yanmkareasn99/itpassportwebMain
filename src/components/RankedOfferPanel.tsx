@@ -92,7 +92,9 @@ export function RankedOfferDetails({ offer, responding, error, onResponse }: {
   onResponse: (accept: boolean) => void;
 }) {
   const { language } = useLanguage();
-  const [seconds, setSeconds] = useState(0);
+  const [seconds, setSeconds] = useState(() =>
+    Math.max(0, Math.ceil((Date.parse(offer.expires_at) - Date.parse(offer.server_time)) / 1000)),
+  );
   const heading = useRef<HTMLHeadingElement>(null);
   const expiresAt = offer.state === 'awaiting_acceptance' ? offer.expires_at : undefined;
   const serverTime = offer.server_time;
