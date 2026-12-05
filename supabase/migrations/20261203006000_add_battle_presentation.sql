@@ -1,11 +1,24 @@
 BEGIN;
 
 ALTER TABLE battle_v3.battle_escrow
-  ADD COLUMN balance_before bigint CHECK (balance_before >= 0),
-  ADD COLUMN balance_after bigint CHECK (balance_after >= 0);
+  ADD COLUMN IF NOT EXISTS balance_before bigint,
+  ADD COLUMN IF NOT EXISTS balance_after bigint;
+
+DO $$
+BEGIN
+  IF NOT EXISTS (SELECT 1 FROM pg_catalog.pg_constraint
+    WHERE conrelid = 'battle_v3.battle_escrow'::regclass AND conname = 'battle_escrow_balance_before_check') THEN
+    ALTER TABLE battle_v3.battle_escrow ADD CONSTRAINT battle_escrow_balance_before_check CHECK (balance_before >= 0);
+  END IF;
+  IF NOT EXISTS (SELECT 1 FROM pg_catalog.pg_constraint
+    WHERE conrelid = 'battle_v3.battle_escrow'::regclass AND conname = 'battle_escrow_balance_after_check') THEN
+    ALTER TABLE battle_v3.battle_escrow ADD CONSTRAINT battle_escrow_balance_after_check CHECK (balance_after >= 0);
+  END IF;
+END;
+$$;
 
 -- Older zero-coin reservations have no debit entry. Older losers have no settlement credit.
--- Recover only balances evidenced by the ledger.
+-- Fill missing snapshots only where the ledger records a balance.
 WITH opening AS (
   SELECT metadata->>'match_id' AS match_id, user_id, balance_after - delta AS balance
   FROM public.point_ledger WHERE reason = 'ranked_wager_lock'
@@ -13,8 +26,8 @@ WITH opening AS (
   SELECT metadata->>'match_id' AS match_id, user_id, max(balance_after) AS balance
   FROM public.point_ledger WHERE reason IN ('ranked_wager_win', 'ranked_wager_refund') GROUP BY 1, 2
 ), snapshots AS (
-  SELECT hold.match_id, hold.user_id, opening.balance AS balance_before,
-    CASE WHEN hold.released_at IS NOT NULL THEN closing.balance END AS balance_after
+  SELECT hold.match_id, hold.user_id, coalesce(hold.balance_before, opening.balance) AS balance_before,
+    coalesce(hold.balance_after, CASE WHEN hold.released_at IS NOT NULL THEN closing.balance END) AS balance_after
   FROM battle_v3.battle_escrow AS hold
   LEFT JOIN opening ON opening.match_id = hold.match_id::text AND opening.user_id = hold.user_id
   LEFT JOIN closing ON closing.match_id = hold.match_id::text AND closing.user_id = hold.user_id
@@ -22,9 +35,11 @@ WITH opening AS (
 )
 UPDATE battle_v3.battle_escrow AS hold
 SET balance_before = snapshots.balance_before, balance_after = snapshots.balance_after
-FROM snapshots WHERE (hold.match_id, hold.user_id) = (snapshots.match_id, snapshots.user_id);
+FROM snapshots
+WHERE (hold.match_id, hold.user_id) = (snapshots.match_id, snapshots.user_id)
+  AND (hold.balance_before, hold.balance_after) IS DISTINCT FROM (snapshots.balance_before, snapshots.balance_after);
 
-CREATE FUNCTION battle_v3.capture_ranked_wallet_before()
+CREATE OR REPLACE FUNCTION battle_v3.capture_ranked_wallet_before()
 RETURNS trigger LANGUAGE plpgsql SET search_path = '' AS $$
 BEGIN
   SELECT balance INTO STRICT NEW.balance_before FROM public.profile_points WHERE user_id = NEW.user_id;
@@ -32,10 +47,10 @@ BEGIN
 END;
 $$;
 
-CREATE TRIGGER capture_ranked_wallet_before BEFORE INSERT ON battle_v3.battle_escrow
+CREATE OR REPLACE TRIGGER capture_ranked_wallet_before BEFORE INSERT ON battle_v3.battle_escrow
   FOR EACH ROW EXECUTE FUNCTION battle_v3.capture_ranked_wallet_before();
 
-CREATE FUNCTION battle_v3.capture_ranked_wallet_after()
+CREATE OR REPLACE FUNCTION battle_v3.capture_ranked_wallet_after()
 RETURNS trigger LANGUAGE plpgsql SET search_path = '' AS $$
 BEGIN
   UPDATE battle_v3.battle_escrow AS hold SET balance_after = wallet.balance
@@ -46,11 +61,11 @@ END;
 $$;
 
 -- Capture after both escrow releases and their ledger credits have succeeded.
-CREATE TRIGGER zz_snapshot_ranked_wallets AFTER UPDATE OF v3_state ON public.battle_rooms
+CREATE OR REPLACE TRIGGER zz_snapshot_ranked_wallets AFTER UPDATE OF v3_state ON public.battle_rooms
   FOR EACH ROW WHEN (NEW.v3_mode = 'ranked' AND NEW.v3_state IN ('completed', 'forfeited', 'cancelled', 'expired'))
   EXECUTE FUNCTION battle_v3.capture_ranked_wallet_after();
 
-CREATE FUNCTION public.get_battle_player_stats()
+CREATE OR REPLACE FUNCTION public.get_battle_player_stats()
 RETURNS TABLE (rating integer, placement_matches_completed integer, wins integer, losses integer,
   matches_played integer, current_win_streak integer)
 LANGUAGE sql STABLE SECURITY DEFINER SET search_path = '' AS $$
@@ -58,7 +73,7 @@ LANGUAGE sql STABLE SECURITY DEFINER SET search_path = '' AS $$
   FROM battle_v3.player_ratings WHERE user_id = auth.uid();
 $$;
 
-CREATE FUNCTION battle_v3.battle_player_presentation(target_player uuid, snapshot_rating integer, snapshot_placements integer)
+CREATE OR REPLACE FUNCTION battle_v3.battle_player_presentation(target_player uuid, snapshot_rating integer, snapshot_placements integer)
 RETURNS jsonb LANGUAGE sql STABLE SET search_path = '' AS $$
   SELECT jsonb_build_object('avatar_url', profile.avatar_url,
     'rating', coalesce(snapshot_rating, rating.rating),
@@ -68,7 +83,7 @@ RETURNS jsonb LANGUAGE sql STABLE SET search_path = '' AS $$
   WHERE rating.user_id = target_player;
 $$;
 
-CREATE FUNCTION battle_v3.online_battle_summary(room public.battle_rooms, viewer uuid)
+CREATE OR REPLACE FUNCTION battle_v3.online_battle_summary(room public.battle_rooms, viewer uuid)
 RETURNS jsonb LANGUAGE sql STABLE SET search_path = '' AS $$
   SELECT jsonb_build_object(
     'duration_seconds', greatest(0, floor(extract(epoch FROM (
@@ -101,10 +116,16 @@ RETURNS jsonb LANGUAGE sql STABLE SET search_path = '' AS $$
   WHERE room.v3_state IN ('completed', 'forfeited', 'cancelled', 'expired');
 $$;
 
-ALTER FUNCTION battle_v3.online_battle_view(public.battle_rooms, uuid, text, timestamptz)
-  RENAME TO online_battle_recovery_payload;
+DO $$
+BEGIN
+  IF to_regprocedure('battle_v3.online_battle_recovery_payload(public.battle_rooms, uuid, text, timestamptz)') IS NULL THEN
+    ALTER FUNCTION battle_v3.online_battle_view(public.battle_rooms, uuid, text, timestamptz)
+      RENAME TO online_battle_recovery_payload;
+  END IF;
+END;
+$$;
 
-CREATE FUNCTION battle_v3.online_battle_view(room public.battle_rooms, viewer uuid, requested_language text, checked_at timestamptz)
+CREATE OR REPLACE FUNCTION battle_v3.online_battle_view(room public.battle_rooms, viewer uuid, requested_language text, checked_at timestamptz)
 RETURNS jsonb LANGUAGE sql STABLE SET search_path = '' AS $$
   SELECT battle_v3.online_battle_recovery_payload(room, viewer, requested_language, checked_at) ||
     jsonb_build_object(
@@ -123,7 +144,7 @@ RETURNS jsonb LANGUAGE sql STABLE SET search_path = '' AS $$
   WHERE viewer IN (room.creator_id, room.opponent_id);
 $$;
 
-CREATE FUNCTION public.get_online_battle_review(target_match_id uuid, display_language text DEFAULT 'ja')
+CREATE OR REPLACE FUNCTION public.get_online_battle_review(target_match_id uuid, display_language text DEFAULT 'ja')
 RETURNS jsonb LANGUAGE plpgsql STABLE SECURITY DEFINER SET search_path = '' AS $$
 DECLARE
   viewer uuid := auth.uid();
